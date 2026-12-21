@@ -1,0 +1,23 @@
+# secrets - never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.jks
+*.keystore
+*.dump
+# dependencies / build output
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+staticfiles/
+var/
+**/app/build/
+**/.gradle/
+**/.idea/
+**/local.properties
+e2e/shots*/
+*.log

@@ -1,0 +1,118 @@
+# Render Blueprint for EXAMAI.  Database + private file storage live in Supabase; everything else runs on Render.
+#
+#   examai-harshita-api     Django REST API (Docker, Gunicorn, Tesseract OCR Hindi+English)
+#   examai-harshita-worker  Celery worker + beat (OCR, AI, auto-submit of expired tests)
+#   examai-harshita-redis   job queue / cache (private network)
+#   examai-harshita-app     the website (Static Site, React + Vite)
+#
+# Public addresses (these are the service names + .onrender.com, so they are known in advance):
+#   API  https://examai-harshita-api.onrender.com        WEBSITE  https://examai-harshita-app.onrender.com
+# If Render says a name is taken it adds a suffix: then change the three values marked  <-- ADDRESS  to match.
+# API and worker use paid instance types (free ones sleep and cannot run background jobs).
+services:
+  - type: web
+    name: examai-harshita-api
+    runtime: docker
+    dockerfilePath: ./examai-backend/Dockerfile
+    dockerContext: ./examai-backend
+    plan: starter
+    healthCheckPath: /api/v1/health/
+    envVars:
+      - fromGroup: examai-settings
+      - fromGroup: examai-secrets
+      - key: REDIS_URL
+        fromService: {type: keyvalue, name: examai-harshita-redis, property: connectionString}
+      - key: WEB_CONCURRENCY
+        value: "2"
+
+  - type: worker
+    name: examai-harshita-worker
+    runtime: docker
+    dockerfilePath: ./examai-backend/Dockerfile
+    dockerContext: ./examai-backend
+    dockerCommand: docker/entrypoint.sh worker
+    plan: starter
+    envVars:
+      - fromGroup: examai-settings
+      - fromGroup: examai-secrets
+      - key: REDIS_URL
+        fromService: {type: keyvalue, name: examai-harshita-redis, property: connectionString}
+      - key: CELERY_CONCURRENCY
+        value: "1"          # 512 MB instances: one OCR job at a time. Raise only after moving to a bigger plan.
+
+  - type: keyvalue
+    name: examai-harshita-redis
+    plan: free
+    maxmemoryPolicy: noeviction      # a job queue must never lose queued jobs
+    ipAllowList: []                  # private network only
+
+  - type: web
+    name: examai-harshita-app
+    runtime: static
+    rootDir: examai-web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: same-origin
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: VITE_API_URL                      # public, contains no secret
+        value: https://examai-harshita-api.onrender.com        # <-- ADDRESS
+
+envVarGroups:
+  # Non-secret settings (safe to keep in GitHub)
+  - name: examai-settings
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: DJANGO_ALLOWED_HOSTS
+        value: examai-harshita-api.onrender.com                # <-- ADDRESS
+      - key: CORS_ALLOWED_ORIGINS                              # website + the Android app's own WebView origins
+        value: https://examai-harshita-app.onrender.com,https://localhost,capacitor://localhost   # <-- ADDRESS (first item)
+      - key: CSRF_TRUSTED_ORIGINS
+        value: https://examai-harshita-api.onrender.com
+      - key: FRONTEND_URL
+        value: https://examai-harshita-app.onrender.com
+      - key: DB_SSL_REQUIRE
+        value: "True"
+      - key: STORAGE_BACKEND
+        value: supabase
+      - key: SUPABASE_STORAGE_BUCKET
+        value: question-papers
+      - key: OTP_PROVIDER
+        value: msg91
+  # Secrets: Render asks you to type these (they are NOT stored in GitHub)
+  - name: examai-secrets
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL                # Supabase "Session pooler" connection string (port 5432)
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: MSG91_AUTH_KEY
+        sync: false
+      - key: MSG91_TEMPLATE_ID
+        sync: false
+      - key: BOOTSTRAP_ADMIN_USERNAME
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false

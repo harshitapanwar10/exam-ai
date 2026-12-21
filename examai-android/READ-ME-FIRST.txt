@@ -1,0 +1,2 @@
+EXAMAI Android project (Capacitor). This is a copy of examai-web/android; the build commands run from examai-web (npm run android:sync), which updates examai-web/android.
+Build steps: examai-web/ANDROID.md. The APK has not been built or run by the author.

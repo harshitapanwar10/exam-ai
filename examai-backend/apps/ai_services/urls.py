@@ -1,0 +1,20 @@
+from django.urls import path
+from rest_framework.routers import DefaultRouter
+
+from . import views
+
+router = DefaultRouter()
+router.register("jobs", views.JobViewSet, basename="ai-job")
+
+urlpatterns = [
+    path("papers/<uuid:paper_id>/generate-answers/", views.GenerateAnswersView.as_view()),
+    path("usage/", views.UsageView.as_view()),
+    path("ask/", views.AskView.as_view()),
+    path("explain-concept/", views.ExplainConceptView.as_view()),
+    path("revision-notes/", views.RevisionNotesView.as_view()),
+    path("explain-mcq/", views.ExplainMCQView.as_view()),
+    path("similar-mcqs/", views.SimilarMCQsView.as_view()),
+    path("recommend-topics/", views.RecommendTopicsView.as_view()),
+    path("analyze-mistakes/", views.AnalyzeMistakesView.as_view()),
+    path("topic-questions/", views.TopicQuestionsView.as_view()),
+] + router.urls
