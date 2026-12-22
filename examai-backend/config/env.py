@@ -39,9 +39,20 @@ def database_from_url(url, *, ssl_require=False, pooler=False):
     pooler=True is for Supabase's *transaction* pooler (port 6543): it does not support
     server-side prepared statements or server-side cursors, so both are disabled.
     """
-    parsed = urlparse(url)
+    url = (url or "").strip().strip("\"'").strip()
+    if "YOUR-PASSWORD" in url.upper() or "YOUR-DATABASE-PASSWORD" in url.upper():
+        raise ImproperlyConfigured("DATABASE_URL still contains the template text [YOUR-PASSWORD]. Replace it (and the square brackets) with your real database password.")
+    try:
+        parsed = urlparse(url)
+        parsed.hostname, parsed.port  # noqa: B018 - force validation
+    except ValueError:
+        raise ImproperlyConfigured(
+            "DATABASE_URL could not be read. Common causes: square brackets [ ] left around the password, or a password containing "
+            "@ : / ? # % that is not percent-encoded (write @ as %40, : as %3A, / as %2F, ? as %3F, # as %23, % as %25).") from None
     if parsed.scheme not in ("postgres", "postgresql"):
         raise ImproperlyConfigured("DATABASE_URL must be a PostgreSQL URL (Supabase PostgreSQL).")
+    if "[" in (parsed.netloc.split("@")[0] if "@" in parsed.netloc else ""):
+        raise ImproperlyConfigured("DATABASE_URL contains square brackets [ ] in the password part. Remove them: Supabase shows [YOUR-PASSWORD] only as a placeholder.")
     options = {}
     query = parse_qs(parsed.query)
     sslmode = query.get("sslmode", ["require" if ssl_require else ""])[0]
@@ -61,3 +72,10 @@ def database_from_url(url, *, ssl_require=False, pooler=False):
         "DISABLE_SERVER_SIDE_CURSORS": pooler,
         "OPTIONS": options,
     }
+
+
+def describe_database(db):
+    """Safe, secret-free description of a DATABASES entry for logs (never includes the password)."""
+    pw = db.get("PASSWORD") or ""
+    return (f"host={db.get('HOST')} port={db.get('PORT')} user={db.get('USER')} name={db.get('NAME')} "
+            f"sslmode={db.get('OPTIONS', {}).get('sslmode', '-')} password_length={len(pw)}")

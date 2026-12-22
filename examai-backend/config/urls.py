@@ -1,4 +1,5 @@
 from django.contrib import admin
+from apps.core.views import RootView
 from apps.moderation import urls as moderation_urls
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
@@ -27,6 +28,7 @@ api = [
 ]
 
 urlpatterns = [
+    path("", RootView.as_view(), name="root"),                         # friendly answer for GET / (no more 404)
     path("admin/", admin.site.urls),                                  # Django Admin (initial management UI)
     path("api/v1/", include(api)),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),

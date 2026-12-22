@@ -60,6 +60,13 @@ async function toError(r: Response): Promise<ApiError> {
 }
 
 type Opts = { method?: string; body?: unknown; form?: FormData; query?: Record<string, any>; auth?: boolean; raw?: boolean }
+/** Network failures are indistinguishable in the browser (offline, server asleep, wrong address, or CORS refusal) - name the address so it can be checked. */
+function unreachableMessage(): string {
+  let host = ''
+  try { host = new URL(API, window.location.href).host } catch { /* ignore */ }
+  return `Cannot reach the server${host ? ` (${host})` : ''}. Check your internet connection. If the internet is fine, the server may still be waking up (wait a minute and retry) or this website's address is not allowed by the server.`
+}
+
 export async function api<T = any>(path: string, o: Opts = {}): Promise<T> {
   if (nativeConfigProblem) throw new ApiError(0, 'config', `App configuration error: ${nativeConfigProblem}`)
   const qs = o.query ? '?' + new URLSearchParams(Object.entries(o.query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)])).toString() : ''
@@ -72,9 +79,9 @@ export async function api<T = any>(path: string, o: Opts = {}): Promise<T> {
       body: o.form ?? (o.body !== undefined ? JSON.stringify(o.body) : undefined) })
   }
   let r: Response
-  try { r = await send() } catch { throw new ApiError(0, 'network', 'Cannot reach the server. Check your internet connection.') }
+  try { r = await send() } catch { throw new ApiError(0, 'network', unreachableMessage()) }
   if (r.status === 401 && o.auth !== false && tokens.refresh()) {
-    if (await refreshTokens()) { try { r = await send() } catch { throw new ApiError(0, 'network', 'Cannot reach the server.') } }
+    if (await refreshTokens()) { try { r = await send() } catch { throw new ApiError(0, 'network', unreachableMessage()) } }
     else if (tokens.refresh()) { /* offline during refresh */ } else onSessionExpired()
     if (r.status === 401) { tokens.clear(); onSessionExpired() }
   }

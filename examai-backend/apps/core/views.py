@@ -4,6 +4,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
 from drf_spectacular.utils import OpenApiTypes, extend_schema
+
+from .dbdiag import HINTS, classify_db_error
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -19,19 +21,41 @@ class HealthView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
-        checks = {}
+        checks, extra = {}, {}
         try:
             with connection.cursor() as c:
                 c.execute("SELECT 1")
             checks["database"] = "ok"
-        except Exception:
-            log.exception("health: database check failed")
+            try:                                      # tables exist? (a connected but never-migrated database cannot serve the app)
+                from django.db.migrations.executor import MigrationExecutor
+                ex = MigrationExecutor(connection)
+                checks["migrations"] = "ok" if not ex.migration_plan(ex.loader.graph.leaf_nodes()) else "pending"
+                if checks["migrations"] == "pending":
+                    extra["hint"] = "Database is connected but migrations are not applied. Run: python manage.py migrate (the Docker start script does this automatically)."
+            except Exception:
+                log.exception("health: migration check failed")
+                checks["migrations"] = "error"
+        except Exception as e:
+            code = classify_db_error(e)
+            log.exception("health: database check failed (%s)", code)
             checks["database"] = "error"
+            extra.update(database_problem=code, hint=HINTS[code])
         try:
             cache.set("health", "1", 5)
             checks["cache"] = "ok" if cache.get("health") == "1" else "error"
         except Exception:
             checks["cache"] = "error"
         ok = all(v == "ok" for v in checks.values())
-        return Response({"status": "ok" if ok else "degraded", "checks": checks, "debug": settings.DEBUG and False},
+        return Response({"status": "ok" if ok else "degraded", "checks": checks, **extra, "debug": settings.DEBUG and False},
                         status=200 if ok else 503)
+
+
+class RootView(APIView):
+    """Friendly answer for GET / (browsers, uptime monitors) instead of a 404."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    @extend_schema(exclude=True)
+    def get(self, request):
+        return Response({"service": "EXAMAI API", "status": "running", "health": "/api/v1/health/", "docs": "/api/docs/"})

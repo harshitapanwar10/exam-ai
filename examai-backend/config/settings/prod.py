@@ -29,6 +29,13 @@ if OTP_PROVIDER != "msg91" or not (MSG91_AUTH_KEY and MSG91_TEMPLATE_ID):
     raise ImproperlyConfigured("Production needs OTP_PROVIDER=msg91 with MSG91_AUTH_KEY and MSG91_TEMPLATE_ID.")
 
 DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")  # noqa: F405
+if not env("DATABASE_URL"):
+    raise ImproperlyConfigured("DATABASE_URL is not set on this service (it would silently fall back to localhost). Add it in Render > Environment.")
+import logging as _logging  # noqa: E402
+
+from config.env import describe_database as _describe  # noqa: E402
+
+_logging.getLogger("examai.startup").warning("Database settings: %s", _describe(DATABASES["default"]))  # noqa: F405 - the password is never logged
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", True)

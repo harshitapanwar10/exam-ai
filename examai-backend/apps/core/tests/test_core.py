@@ -116,3 +116,55 @@ def test_doctor_command_reports_ok_on_a_migrated_database(db, capsys):
     call_command("doctor")
     out = capsys.readouterr().out
     assert "[ OK ] database" in out and "[ OK ] migrations" in out and "[ OK ] cache" in out
+
+
+# --------------------------------------------------------------- database diagnosis (deployment help)
+def test_database_url_mistakes_give_plain_messages():
+    import pytest
+    from django.core.exceptions import ImproperlyConfigured
+    from config.env import database_from_url
+    for bad, word in (("postgresql://postgres.abc:[Pa%40ss]@aws-1.pooler.supabase.com:5432/postgres", "square brackets"),
+                      ("postgresql://postgres.abc:[YOUR-PASSWORD]@aws-1.pooler.supabase.com:5432/postgres", "template"),
+                      ("postgresql://postgres.abc:Pa@ss:w/rd#1@aws-1.pooler.supabase.com:5432/postgres", "could not be read")):
+        with pytest.raises(ImproperlyConfigured) as e:
+            database_from_url(bad)
+        assert word in str(e.value) and "Pa%40ss" not in str(e.value) and "Pa@ss" not in str(e.value)       # never echoes the password
+
+
+def test_database_url_with_encoded_special_characters_and_quotes_parses():
+    from config.env import database_from_url, describe_database
+    d = database_from_url('  "postgresql://postgres.jmaj:Pa%40ss%3Aw%2Frd%231@aws-1-eu-west-2.pooler.supabase.com:5432/postgres"  ', ssl_require=True)
+    assert d["USER"] == "postgres.jmaj" and d["PASSWORD"] == "Pa@ss:w/rd#1" and d["PORT"] == 5432 and d["OPTIONS"]["sslmode"] == "require"
+    assert "Pa@ss" not in describe_database(d) and "password_length=12" in describe_database(d)
+
+
+def test_classify_db_error_returns_actionable_hints():
+    from apps.core.dbdiag import HINTS, classify_db_error
+    cases = {'FATAL:  password authentication failed for user "postgres.x"': "wrong_password",
+             "FATAL:  Tenant or user not found": "wrong_user_or_host",
+             'could not translate host name "x" to address: Name or service not known': "host_not_found",
+             "connection timeout expired": "timeout",
+             'database "foo" does not exist': "database_missing", "something strange": "other"}
+    for msg, code in cases.items():
+        assert classify_db_error(Exception(msg)) == code
+        assert HINTS[code]
+
+
+def test_health_reports_hint_without_secrets_when_database_is_down(client, monkeypatch):
+    from django.db import connection
+    def boom(*a, **k):
+        raise Exception('FATAL:  password authentication failed for user "postgres.x" password=SuperSecret1')
+    monkeypatch.setattr(connection, "cursor", boom)
+    r = client.get("/api/v1/health/")
+    assert r.status_code == 503 and r.json()["checks"]["database"] == "error" and r.json()["database_problem"] == "wrong_password"
+    assert "SuperSecret1" not in r.content.decode() and "Supabase" in r.json()["hint"]
+
+
+def test_root_url_answers_instead_of_404(client):
+    r = client.get("/")
+    assert r.status_code == 200 and r.json()["health"] == "/api/v1/health/"
+
+
+def test_health_is_ok_on_migrated_database(db, client):
+    r = client.get("/api/v1/health/")
+    assert r.status_code == 200 and r.json()["checks"]["migrations"] == "ok"

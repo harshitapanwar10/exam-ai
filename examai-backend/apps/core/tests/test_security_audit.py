@@ -166,7 +166,7 @@ def test_dev_otp_code_is_only_ever_exposed_for_console_provider_with_debug(setti
 def _prod(**env):
     full = {"DJANGO_SETTINGS_MODULE": "config.settings.prod", "PATH": os.environ["PATH"], "DJANGO_SECRET_KEY": "k" * 60,
             "DJANGO_ALLOWED_HOSTS": "api.mycompany.in", "STORAGE_BACKEND": "supabase", "SUPABASE_URL": "https://x.supabase.co",
-            "SUPABASE_SERVICE_ROLE_KEY": "srv", "DATABASE_URL": "postgresql://u:p@localhost:5/db", "OTP_PROVIDER": "msg91",
+            "SUPABASE_SERVICE_ROLE_KEY": "srv", "DATABASE_URL": "postgresql://u:p@aws-1-eu-west-2.pooler.supabase.com:5432/postgres", "OTP_PROVIDER": "msg91",
             "MSG91_AUTH_KEY": "k1", "MSG91_TEMPLATE_ID": "t1", "CORS_ALLOWED_ORIGINS": "https://app.mycompany.in"}
     full.update(env)
     full = {k: v for k, v in full.items() if v is not None}
@@ -180,7 +180,7 @@ def test_production_settings_refuse_to_start_with_development_otp_or_weak_config
     for label, bad in {"console otp": {"OTP_PROVIDER": "console"}, "memory otp": {"OTP_PROVIDER": "memory"},
                        "no msg91 key": {"MSG91_AUTH_KEY": ""}, "no template": {"MSG91_TEMPLATE_ID": ""},
                        "weak secret": {"DJANGO_SECRET_KEY": "insecure-dev"}, "local storage": {"STORAGE_BACKEND": "local"},
-                       "default hosts": {"DJANGO_ALLOWED_HOSTS": None}, "no cors": {"CORS_ALLOWED_ORIGINS": None}, "wildcard cors": {"CORS_ALLOWED_ORIGINS": "*"}}.items():
+                       "default hosts": {"DJANGO_ALLOWED_HOSTS": None}, "no database url": {"DATABASE_URL": None}, "no cors": {"CORS_ALLOWED_ORIGINS": None}, "wildcard cors": {"CORS_ALLOWED_ORIGINS": "*"}}.items():
         r = _prod(**bad)
         assert r.returncode != 0 and "ImproperlyConfigured" in r.stderr, f"{label} was accepted: {r.stdout}"
     # a DEBUG=true environment variable cannot switch debug mode on in production
@@ -203,7 +203,7 @@ def test_render_host_is_trusted_automatically_and_health_check_is_not_redirected
     code = ("import django;django.setup();from django.conf import settings as s;"
             "print(s.ALLOWED_HOSTS, s.CSRF_TRUSTED_ORIGINS, s.SECURE_REDIRECT_EXEMPT)")
     env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.prod", "DJANGO_SECRET_KEY": "k" * 60, "RENDER_EXTERNAL_HOSTNAME": "examai-harshita-api.onrender.com",
-           "STORAGE_BACKEND": "supabase", "SUPABASE_URL": "https://x.supabase.co", "SUPABASE_SERVICE_ROLE_KEY": "srv", "DATABASE_URL": "postgresql://u:p@localhost:5/db",
+           "STORAGE_BACKEND": "supabase", "SUPABASE_URL": "https://x.supabase.co", "SUPABASE_SERVICE_ROLE_KEY": "srv", "DATABASE_URL": "postgresql://u:p@aws-1-eu-west-2.pooler.supabase.com:5432/postgres",
            "OTP_PROVIDER": "msg91", "MSG91_AUTH_KEY": "k1", "MSG91_TEMPLATE_ID": "t1", "CORS_ALLOWED_ORIGINS": "https://app.mycompany.in"}
     env.pop("DJANGO_ALLOWED_HOSTS", None)
     out = subprocess.run([sys.executable, "-c", code], cwd=BASE, env=env, capture_output=True, text=True, timeout=120)

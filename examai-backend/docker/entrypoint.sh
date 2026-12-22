@@ -2,6 +2,7 @@
 # web    : apply migrations, lock tables away from Supabase's public API, seed exam list, create first admin (if configured), start gunicorn
 # worker : Celery worker with the beat scheduler embedded (one instance only) - OCR/AI jobs and auto-submit of expired tests
 set -e
+export DJANGO_SETTINGS_MODULE="${DJANGO_SETTINGS_MODULE:-config.settings.prod}"   # manage.py defaults to dev; this service is always production
 case "$1" in
   web)
     python manage.py migrate --noinput
