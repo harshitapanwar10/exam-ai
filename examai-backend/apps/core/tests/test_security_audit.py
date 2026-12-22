@@ -208,3 +208,11 @@ def test_render_host_is_trusted_automatically_and_health_check_is_not_redirected
     env.pop("DJANGO_ALLOWED_HOSTS", None)
     out = subprocess.run([sys.executable, "-c", code], cwd=BASE, env=env, capture_output=True, text=True, timeout=120)
     assert "['examai-harshita-api.onrender.com']" in out.stdout and "https://examai-harshita-api.onrender.com" in out.stdout and "health" in out.stdout, out.stdout + out.stderr
+
+
+def test_production_settings_list_every_problem_at_once_without_printing_values():
+    r = _prod(DJANGO_SECRET_KEY="short", DATABASE_URL=None, CORS_ALLOWED_ORIGINS=None, MSG91_AUTH_KEY="")
+    assert r.returncode != 0
+    for needle in ("DJANGO_SECRET_KEY", "DATABASE_URL", "CORS_ALLOWED_ORIGINS", "MSG91_AUTH_KEY"):
+        assert needle in r.stderr, needle
+    assert "short" not in r.stderr.replace("too short", "")

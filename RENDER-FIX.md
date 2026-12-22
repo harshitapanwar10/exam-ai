@@ -14,6 +14,16 @@ I cannot see your Render or Supabase dashboards, so I could not read the real da
 | 7 | Plain Python on Render has no Tesseract OCR and no background worker. | Text PDFs can work with the stop-gap `CELERY_EAGER=True`; scanned papers/OCR need the Docker setup in `render.yaml` (do this after login works). |
 Your database URL **format** itself (`postgres.<project-ref>` user, `aws-1-eu-west-2.pooler.supabase.com`, port 5432) matches what Supabase shows, and the code decodes `%40` correctly (tested with passwords containing `@ : / # [ ]`). `DB_USE_POOLER` is meant for the port-6543 pooler; with port 5432 you can leave it unset/False.
 
+## About the error "Set DJANGO_SECRET_KEY to a long random value"
+
+This is a safety check, not a bug. It means the variable `DJANGO_SECRET_KEY` is missing, or shorter than 40 characters, or starts with "insecure".
+
+1. On your Windows computer open Command Prompt and run: `python -c "import secrets;print(secrets.token_urlsafe(50))"`
+2. Copy the long text it prints. (No Python? Type 50+ random letters and numbers yourself, with no spaces.)
+3. Render > `exam-ai` > Environment > Add `DJANGO_SECRET_KEY` = that text > Save. Never share it with anyone, not even me.
+
+Since this update, the server lists **all** missing settings in one message in the Render logs, so you can fix them together in one go and redeploy once.
+
 ## Step 1 — Upload this update
 Copy the files from `EXAMAI-fix-update.zip` (folders `examai-backend`, `examai-web`, and this file) over your repo folder (replace when asked) → GitHub Desktop → **Commit** → **Push origin**. Render redeploys by itself.
 
