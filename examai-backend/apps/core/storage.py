@@ -20,6 +20,11 @@ class StorageError(ServiceUnavailable):
     default_code = "storage_error"
 
 
+class StorageNotConfigured(StorageError):
+    default_detail = "File storage is not set up on this server yet. The site owner must add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
+    default_code = "storage_not_configured"
+
+
 class BaseStorage:
     def upload(self, path: str, data: bytes, content_type: str) -> str: raise NotImplementedError
     def download(self, path: str) -> bytes: raise NotImplementedError
@@ -34,7 +39,7 @@ class SupabaseStorage(BaseStorage):
         self.bucket = settings.SUPABASE_STORAGE_BUCKET
         key = settings.SUPABASE_SERVICE_ROLE_KEY
         if not (self.base and key):
-            raise StorageError("Supabase storage is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).")
+            raise StorageNotConfigured()
         self.headers = {"Authorization": f"Bearer {key}", "apikey": key}
 
     def _obj(self, path):

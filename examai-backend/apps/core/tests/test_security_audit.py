@@ -178,7 +178,6 @@ def test_production_settings_refuse_to_start_with_development_otp_or_weak_config
     good = _prod()
     assert good.returncode == 0 and "OK False msg91" in good.stdout, good.stderr[-600:]
     for label, bad in {"console otp": {"OTP_PROVIDER": "console"}, "memory otp": {"OTP_PROVIDER": "memory"},
-                       "no msg91 key": {"MSG91_AUTH_KEY": ""}, "no template": {"MSG91_TEMPLATE_ID": ""},
                        "weak secret": {"DJANGO_SECRET_KEY": "insecure-dev"}, "local storage": {"STORAGE_BACKEND": "local"},
                        "default hosts": {"DJANGO_ALLOWED_HOSTS": None}, "no database url": {"DATABASE_URL": None}, "no cors": {"CORS_ALLOWED_ORIGINS": None}, "wildcard cors": {"CORS_ALLOWED_ORIGINS": "*"}}.items():
         r = _prod(**bad)
@@ -211,8 +210,22 @@ def test_render_host_is_trusted_automatically_and_health_check_is_not_redirected
 
 
 def test_production_settings_list_every_problem_at_once_without_printing_values():
-    r = _prod(DJANGO_SECRET_KEY="short", DATABASE_URL=None, CORS_ALLOWED_ORIGINS=None, MSG91_AUTH_KEY="")
+    r = _prod(DJANGO_SECRET_KEY="short", DATABASE_URL=None, CORS_ALLOWED_ORIGINS=None, OTP_PROVIDER="console")
     assert r.returncode != 0
-    for needle in ("DJANGO_SECRET_KEY", "DATABASE_URL", "CORS_ALLOWED_ORIGINS", "MSG91_AUTH_KEY"):
+    for needle in ("DJANGO_SECRET_KEY", "DATABASE_URL", "CORS_ALLOWED_ORIGINS", "OTP_PROVIDER"):
         assert needle in r.stderr, needle
     assert "short" not in r.stderr.replace("too short", "")
+
+
+def test_website_starts_without_sms_storage_or_redis_and_features_fail_clearly():
+    r = _prod(MSG91_AUTH_KEY=None, MSG91_TEMPLATE_ID=None, OTP_PROVIDER=None, SUPABASE_URL=None,
+              SUPABASE_SERVICE_ROLE_KEY=None, REDIS_URL=None)
+    assert r.returncode == 0 and "OK False msg91" in r.stdout, r.stderr[-600:]
+    assert "SMS not configured" in r.stderr and "Storage not configured" in r.stderr
+    check = subprocess.run([sys.executable, "-c",
+        "import django;django.setup();from django.conf import settings as s;print(s.CACHES['default']['BACKEND'])"],
+        cwd=BASE, capture_output=True, text=True, timeout=120,
+        env={"DJANGO_SETTINGS_MODULE": "config.settings.prod", "PATH": os.environ["PATH"], "DJANGO_SECRET_KEY": "k" * 60,
+             "DJANGO_ALLOWED_HOSTS": "a.in", "STORAGE_BACKEND": "supabase", "CORS_ALLOWED_ORIGINS": "https://w.in",
+             "DATABASE_URL": "postgresql://u:p@h.supabase.com:5432/postgres"})
+    assert "locmem" in check.stdout, check.stderr[-400:]

@@ -41,7 +41,7 @@ git push
    * `DATABASE_URL` — click **Connect** → *Session pooler* string (port **5432**; Render cannot use the IPv6-only direct address). Replace `[YOUR-PASSWORD]` in it with your database password.
 
 ## Step 3 — MSG91 (registration SMS)
-Get the **Authkey** and an approved OTP **template id** (`examai-backend/docs/MSG91.md`). Indian numbers need DLT approval, which can take days. The production server **refuses to start without MSG91** (it will never use the fake development OTP) — start this early.
+Get the **Authkey** and an approved OTP **template id** (`examai-backend/docs/MSG91.md`). Indian numbers need DLT approval, which can take days. The website starts without MSG91, but students **cannot register until it is set up** (production never uses the fake development OTP) — start this early.
 
 ## Step 4 — Render
 1. render.com → **New → Blueprint** → connect GitHub → pick `exam-ai` → *Apply*.

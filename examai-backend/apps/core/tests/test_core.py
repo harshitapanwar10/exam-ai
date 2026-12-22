@@ -168,3 +168,11 @@ def test_root_url_answers_instead_of_404(client):
 def test_health_is_ok_on_migrated_database(db, client):
     r = client.get("/api/v1/health/")
     assert r.status_code == 200 and r.json()["checks"]["migrations"] == "ok"
+
+
+def test_health_lists_optional_services_without_secrets(client, settings):
+    settings.MSG91_AUTH_KEY = settings.MSG91_TEMPLATE_ID = ""
+    settings.SUPABASE_URL = settings.SUPABASE_SERVICE_ROLE_KEY = ""
+    settings.OTP_PROVIDER, settings.STORAGE_BACKEND = "msg91", "supabase"
+    body = client.get("/api/v1/health/").json()
+    assert body["optional_services"] == {"sms_otp": "not_configured", "file_storage": "not_configured"}

@@ -46,7 +46,11 @@ class HealthView(APIView):
         except Exception:
             checks["cache"] = "error"
         ok = all(v == "ok" for v in checks.values())
-        return Response({"status": "ok" if ok else "degraded", "checks": checks, **extra, "debug": settings.DEBUG and False},
+        services = {   # optional features: shown for the site owner, never makes the site "degraded"; no secrets
+            "sms_otp": "configured" if (settings.OTP_PROVIDER == "msg91" and settings.MSG91_AUTH_KEY and settings.MSG91_TEMPLATE_ID) else "not_configured",
+            "file_storage": "configured" if (settings.STORAGE_BACKEND != "supabase" or (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY)) else "not_configured",
+        }
+        return Response({"status": "ok" if ok else "degraded", "checks": checks, "optional_services": services, **extra, "debug": settings.DEBUG and False},
                         status=200 if ok else 503)
 
 

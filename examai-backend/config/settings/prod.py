@@ -29,10 +29,10 @@ if not env("CORS_ALLOWED_ORIGINS") or "*" in CORS_ALLOWED_ORIGINS:
     _problems.append("Set CORS_ALLOWED_ORIGINS to the exact website address(es) in production (never '*').")
 if STORAGE_BACKEND != "supabase":
     _problems.append("Production must use Supabase Storage (STORAGE_BACKEND=supabase); local disk is not permanent.")
-if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY):
-    _problems.append("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required in production.")
-if OTP_PROVIDER != "msg91" or not (MSG91_AUTH_KEY and MSG91_TEMPLATE_ID):
-    _problems.append("Production needs OTP_PROVIDER=msg91 with MSG91_AUTH_KEY and MSG91_TEMPLATE_ID.")
+if not env("OTP_PROVIDER"):
+    OTP_PROVIDER = "msg91"            # the real SMS provider; without keys, sending a code fails with a clear message
+if OTP_PROVIDER != "msg91":
+    _problems.append("OTP_PROVIDER must be msg91 in production (console/memory would expose or skip codes).")
 if not env("DATABASE_URL"):
     _problems.append("DATABASE_URL is not set on this service (it would silently fall back to localhost). Add it in Render > Environment.")
 if _problems:
@@ -41,11 +41,22 @@ if _problems:
     )
 
 DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")  # noqa: F405
+
+# Redis is optional: without REDIS_URL the cache lives in each web process (fine for one small service).
+if not env("REDIS_URL"):
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "examai"}}  # noqa: F405
 import logging as _logging  # noqa: E402
 
 from config.env import describe_database as _describe  # noqa: E402
 
-_logging.getLogger("examai.startup").warning("Database settings: %s", _describe(DATABASES["default"]))  # noqa: F405 - the password is never logged
+_startup = _logging.getLogger("examai.startup")
+_startup.warning("Database settings: %s", _describe(DATABASES["default"]))  # noqa: F405 - the password is never logged
+if not (MSG91_AUTH_KEY and MSG91_TEMPLATE_ID):
+    _startup.warning("SMS not configured (MSG91_AUTH_KEY / MSG91_TEMPLATE_ID): the website runs, but new users cannot register yet.")
+if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY):
+    _startup.warning("Storage not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY): the website runs, but uploading papers will fail.")
+if not env("REDIS_URL"):
+    _startup.warning("REDIS_URL not set: using a per-process cache. Background jobs only work with CELERY_EAGER=True.")
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", True)

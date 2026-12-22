@@ -161,7 +161,7 @@ def test_msg91_provider_request_shape(monkeypatch, settings):
 
 def test_msg91_not_configured_or_rejected(monkeypatch, settings):
     settings.MSG91_AUTH_KEY = settings.MSG91_TEMPLATE_ID = ""
-    with pytest.raises(otp.OTPDeliveryFailed):
+    with pytest.raises(otp.OTPNotConfigured):
         otp.MSG91Provider().send("+919876543210", "1")
     settings.MSG91_AUTH_KEY, settings.MSG91_TEMPLATE_ID = "K", "T"
 

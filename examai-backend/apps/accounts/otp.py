@@ -36,6 +36,12 @@ class OTPRateLimited(DomainError):
     default_code = "otp_rate_limited"
 
 
+class OTPNotConfigured(DomainError):
+    status_code = 503
+    default_code = "otp_not_configured"
+    default_detail = "SMS verification is not set up on this server yet. The site owner must add MSG91_AUTH_KEY and MSG91_TEMPLATE_ID."
+
+
 class OTPDeliveryFailed(DomainError):
     status_code = 503
     default_code = "otp_delivery_failed"
@@ -66,7 +72,7 @@ class MSG91Provider:
 
     def send(self, phone: str, code: str):
         if not (settings.MSG91_AUTH_KEY and settings.MSG91_TEMPLATE_ID):
-            raise OTPDeliveryFailed("SMS provider is not configured.")
+            raise OTPNotConfigured()
         params = {"template_id": settings.MSG91_TEMPLATE_ID, "mobile": phone.lstrip("+"), "otp": code,
                   "otp_expiry": max(1, settings.OTP_TTL_SECONDS // 60)}
         try:

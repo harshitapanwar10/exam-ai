@@ -32,7 +32,7 @@ nullable e-mail/unique phone on `accounts`; they were exercised on a fresh datab
 
 ## 3. Environment variables (server only)
 Required in production (the app **refuses to start** otherwise): `DJANGO_SETTINGS_MODULE=config.settings.prod`, `DJANGO_SECRET_KEY` (≥40 random chars),
-`DJANGO_ALLOWED_HOSTS`, `DATABASE_URL`, `STORAGE_BACKEND=supabase`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OTP_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`.
+`DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `DATABASE_URL`. Needed for features (the site starts without them and shows a clear message): `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` (PDF storage), `MSG91_AUTH_KEY` + `MSG91_TEMPLATE_ID` (SMS sign-up). `REDIS_URL` is optional. Production refuses `STORAGE_BACKEND=local` and any `OTP_PROVIDER` except `msg91`.
 Also set: `CORS_ALLOWED_ORIGINS=https://app.yourcompany.in,https://localhost,capacitor://localhost` (the last two are the Android WebView origins — required for the APK),
 `CSRF_TRUSTED_ORIGINS`, `FRONTEND_URL`, `REDIS_URL`, e-mail settings, and the AI key if you use AI (`AI_PROVIDER`, `AI_API_KEY`). See `.env.example` for every variable and `docs/MSG91.md` for OTP.
 Generate a secret: `python -c "import secrets;print(secrets.token_urlsafe(64))"`. Never commit `.env`; never put the service-role key or MSG91 key in the website/APK.
