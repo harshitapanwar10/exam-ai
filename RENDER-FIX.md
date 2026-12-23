@@ -87,12 +87,17 @@ Uses your Supabase account (already created).
 
 | Name | Value | |
 |---|---|---|
-| `STORAGE_BACKEND` | `supabase` (default) | public |
 | `SUPABASE_URL` | `https://jmajairtxctszurvbxnq.supabase.co` | public |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → *service_role* | **SECRET — never in the website** |
-| `SUPABASE_STORAGE_BUCKET` | `question-papers` | public |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API Keys → the **secret** key (`sb_secret_...`) or the legacy `service_role` key. Both work. | **SECRET — never in the website** |
+| `SUPABASE_STORAGE_BUCKET` | `question-papers` (optional; this is the default) | public |
+| `STORAGE_BACKEND` | `supabase` (default, optional) | public |
 
-Create the private bucket once with `examai-backend/supabase/storage_setup.sql` in Supabase → SQL Editor. Without these, uploads answer: *"File storage is not set up on this server yet…"*.
+Notes:
+* **"Storage upload failed (400)" fix:** new-style secret keys (`sb_secret_...`) must be sent in the `apikey` header only. The old code also sent them as a Bearer token and Supabase refused that with 400. Fixed in the code; the key itself was fine.
+* The private bucket `question-papers` is now **created automatically** on the first upload if it does not exist (never public). You can still create it by hand with `examai-backend/supabase/storage_setup.sql`.
+* If an upload fails, the message now names the cause (e.g. "the bucket does not exist", "Supabase rejected the secret key") and Render → Logs has a line `Supabase storage upload failed: HTTP … reason=…` (the key is never logged).
+* The key must belong to the same project as `SUPABASE_URL`, with no spaces or quotes around it.
+
 OCR of scanned/photo papers needs Tesseract, which the plain Python Render service does not have (typed PDFs work; scans say "OCR engine not installed"). Full OCR needs the Docker/Blueprint setup (`render.yaml`).
 
 ## D. Optional background services

@@ -62,7 +62,7 @@ def test_supabase_storage_http_contract(monkeypatch):
     s = SupabaseStorage()
     s.upload("papers/u 1/x.pdf", b"%PDF", "application/pdf")
     assert calls[0][1] == "https://x.supabase.co/storage/v1/object/b/papers/u%201/x.pdf"
-    assert calls[0][2]["headers"]["Authorization"] == "Bearer svc"
+    assert calls[0][2]["headers"]["apikey"] == "svc" and "Authorization" not in calls[0][2]["headers"]   # new-style (non-JWT) key: apikey header only
     url = s.signed_url("p.pdf", 60)
     assert url == "https://x.supabase.co/storage/v1/object/sign/b/p.pdf?token=abc"
     assert calls[1][2]["json"] == {"expiresIn": 60}

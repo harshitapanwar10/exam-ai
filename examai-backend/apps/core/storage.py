@@ -37,23 +37,61 @@ class SupabaseStorage(BaseStorage):
     def __init__(self):
         self.base = settings.SUPABASE_URL.rstrip("/")
         self.bucket = settings.SUPABASE_STORAGE_BUCKET
-        key = settings.SUPABASE_SERVICE_ROLE_KEY
+        key = (settings.SUPABASE_SERVICE_ROLE_KEY or "").strip().strip("\"'")
         if not (self.base and key):
             raise StorageNotConfigured()
-        self.headers = {"Authorization": f"Bearer {key}", "apikey": key}
+        # Legacy keys are JWTs (start with "eyJ") and go in both headers. The NEW secret keys ("sb_secret_...") are not JWTs:
+        # Supabase says to send them ONLY in the `apikey` header; as a Bearer token the Storage API rejects them with 400.
+        self.headers = {"apikey": key} if not key.startswith("eyJ") else {"Authorization": f"Bearer {key}", "apikey": key}
 
     def _obj(self, path):
         return f"{self.base}/storage/v1/object/{self.bucket}/{quote(path)}"
 
+    @staticmethod
+    def _reason(resp):
+        """Supabase's own error text (it never contains our key) so the cause is visible in logs and in the message."""
+        try:
+            body = resp.json()
+            return str(body.get("message") or body.get("error") or body)[:200]
+        except ValueError:
+            return (resp.text or "")[:200]
+
     def _check(self, resp, what):
         if resp.status_code >= 400:
-            log.error("Supabase storage %s failed: %s %s", what, resp.status_code, resp.text[:200])
-            raise StorageError(f"Storage {what} failed ({resp.status_code}).")
+            reason = self._reason(resp)
+            log.error("Supabase storage %s failed: HTTP %s | bucket=%s | reason=%s | body=%s",
+                      what, resp.status_code, self.bucket, reason, (resp.text or "")[:500])
+            low = reason.lower()
+            if "bucket not found" in low:
+                hint = f"the bucket '{self.bucket}' does not exist in Supabase"
+            elif "jws" in low or "jwt" in low or "invalid api key" in low or resp.status_code in (401, 403):
+                hint = "Supabase rejected the secret key (check SUPABASE_SERVICE_ROLE_KEY and that it belongs to this project)"
+            elif "mime" in low or "not supported" in low:
+                hint = "the bucket does not allow this file type"
+            elif "size" in low or resp.status_code == 413:
+                hint = "the file is larger than the bucket's size limit"
+            else:
+                hint = reason or "unknown reason"
+            raise StorageError(f"Storage {what} failed ({resp.status_code}): {hint}.")
         return resp
 
+    def ensure_bucket(self):
+        """Create the PRIVATE bucket if it is missing (needs the secret key). Never makes a bucket public."""
+        r = requests.post(f"{self.base}/storage/v1/bucket", headers=self.headers, timeout=20,
+                          json={"id": self.bucket, "name": self.bucket, "public": False, "file_size_limit": 26214400})
+        if r.status_code >= 400 and "already exists" not in self._reason(r).lower() and "duplicate" not in self._reason(r).lower():
+            log.error("Supabase could not create bucket %s: HTTP %s %s", self.bucket, r.status_code, self._reason(r))
+            return False
+        log.warning("Supabase bucket '%s' was missing and has been created (private).", self.bucket)
+        return True
+
     def upload(self, path, data, content_type):
-        r = requests.post(self._obj(path), data=data, timeout=60,
-                          headers={**self.headers, "Content-Type": content_type, "x-upsert": "true"})
+        def post():
+            return requests.post(self._obj(path), data=data, timeout=60,
+                                 headers={**self.headers, "Content-Type": content_type, "x-upsert": "true"})
+        r = post()
+        if r.status_code >= 400 and "bucket not found" in self._reason(r).lower() and self.ensure_bucket():
+            r = post()
         self._check(r, "upload")
         return path
 
