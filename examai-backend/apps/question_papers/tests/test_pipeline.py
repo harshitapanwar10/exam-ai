@@ -113,7 +113,8 @@ def test_storage_failure_leaves_no_paper(student, monkeypatch):
     assert not UploadedPaper.objects.exists()
 
 
-def test_broker_down_processes_inline_instead_of_failing(student, monkeypatch, django_capture_on_commit_callbacks):
+def test_broker_down_processes_inline_instead_of_failing(student, monkeypatch, settings, django_capture_on_commit_callbacks):
+    settings.CELERY_TASK_ALWAYS_EAGER = False
     from apps.question_papers.tasks import process_paper_task
     monkeypatch.setattr(process_paper_task, "delay", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("redis down")))
     p = upload(student, "a.pdf", f.make_pdf(f.EN_QUESTIONS), django_capture_on_commit_callbacks)
@@ -121,7 +122,8 @@ def test_broker_down_processes_inline_instead_of_failing(student, monkeypatch, d
     assert p.questions.count() == 3
 
 
-def test_broker_down_and_inline_also_fails_marks_failed_not_lost(student, monkeypatch, django_capture_on_commit_callbacks):
+def test_broker_down_and_inline_also_fails_marks_failed_not_lost(student, monkeypatch, settings, django_capture_on_commit_callbacks):
+    settings.CELERY_TASK_ALWAYS_EAGER = False
     from apps.question_papers.tasks import process_paper_task
     boom = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("redis down"))
     monkeypatch.setattr(process_paper_task, "delay", boom)
@@ -212,3 +214,31 @@ def test_answers_in_paper_are_stored_as_source_supported_not_official(student, d
     assert a1.correct_option == "A" and a1.verification_status == "source_supported" and a1.answer_source == "uploader_key"
     assert not a1.question.references.filter(is_official=True).exists()
     assert a1.question.answer_history.count() == 1
+
+
+def test_without_a_worker_the_job_runs_in_a_background_thread_and_upload_returns_at_once(student, monkeypatch, settings, django_capture_on_commit_callbacks):
+    """Render Free: eager mode + PROCESS_IN_BACKGROUND_THREAD -> the request does not wait for OCR; the thread finishes the paper."""
+    from apps.question_papers import services as svc
+    started = []
+
+    class FakeThread:
+        def __init__(self, target, name=None, daemon=None): self.target, self.daemon = target, daemon
+        def start(self): started.append(self)                       # not run yet: the HTTP request has already "returned"
+    monkeypatch.setattr(svc.threading, "Thread", FakeThread)
+    monkeypatch.setattr(svc, "_close_thread_connections", lambda: None)
+    settings.CELERY_TASK_ALWAYS_EAGER, settings.PROCESS_IN_BACKGROUND_THREAD = True, True
+    p = upload(student, "bg.pdf", f.make_pdf(f.EN_QUESTIONS), django_capture_on_commit_callbacks)
+    assert len(started) == 1 and started[0].daemon is True
+    assert p.status == "queued" and p.questions.count() == 0                 # upload answered before the work happened
+    started[0].target()                                                       # the thread does the work
+    p.refresh_from_db()
+    assert p.status == "awaiting_verification" and p.questions.count() == 3
+
+
+def test_typed_pdf_is_read_from_its_text_layer_without_running_ocr(student, monkeypatch, django_capture_on_commit_callbacks):
+    from apps.question_papers import extraction
+    def no_ocr(*a, **k): raise AssertionError("OCR must not run for a typed PDF")
+    monkeypatch.setattr(extraction, "ocr_image", no_ocr)
+    monkeypatch.setattr(extraction, "ocr_languages", no_ocr)
+    p = upload(student, "typed.pdf", f.make_pdf(f.EN_QUESTIONS), django_capture_on_commit_callbacks)
+    assert p.status == "awaiting_verification" and p.extraction_method == "text" and p.questions.count() == 3

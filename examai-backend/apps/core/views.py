@@ -1,3 +1,4 @@
+from functools import lru_cache
 import logging
 
 from django.conf import settings
@@ -11,6 +12,21 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 log = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _ocr_status():
+    """Is Tesseract present, with the languages EXAMAI needs? (cached: asked once per server start)"""
+    import shutil
+    if not shutil.which("tesseract"):
+        return "not_installed"
+    try:
+        import pytesseract
+        have = set(pytesseract.get_languages(config=""))
+    except Exception:
+        return "error"
+    missing = [l for l in settings.OCR_LANGUAGES.split("+") if l not in have]
+    return "ready" if not missing else "missing_language_" + "_".join(missing)
 
 
 class HealthView(APIView):
@@ -46,7 +62,8 @@ class HealthView(APIView):
         except Exception:
             checks["cache"] = "error"
         ok = all(v == "ok" for v in checks.values())
-        services = {   # optional features: shown for the site owner, never makes the site "degraded"; no secrets
+        services = {
+            "ocr": _ocr_status(),   # optional features: shown for the site owner, never makes the site "degraded"; no secrets
             "sms_otp": "demo_mode_no_sms" if settings.OTP_PROVIDER == "demo" else "configured" if (settings.OTP_PROVIDER == "msg91" and settings.MSG91_AUTH_KEY and settings.MSG91_TEMPLATE_ID) else "not_configured",
             "file_storage": "configured" if (settings.STORAGE_BACKEND != "supabase" or (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY)) else "not_configured",
         }

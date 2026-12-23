@@ -108,7 +108,8 @@ def test_upload_error_names_the_real_cause_without_leaking_the_key(monkeypatch, 
     assert "bucket=b" in caplog.text and "reason=" in caplog.text           # diagnosable from the Render logs
 
 
-def test_render_free_flow_supabase_storage_no_redis_typed_pdf_becomes_questions(monkeypatch, auth, student, django_capture_on_commit_callbacks):
+def test_render_free_flow_supabase_storage_no_redis_typed_pdf_becomes_questions(monkeypatch, settings, auth, student, django_capture_on_commit_callbacks):
+    settings.CELERY_TASK_ALWAYS_EAGER = False
     """Upload -> Supabase Storage -> (queue unreachable) -> inline processing -> extracted MCQs saved and listed."""
     from apps.question_papers.tasks import process_paper_task
     monkeypatch.setattr(process_paper_task, "delay", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("Error 111 connecting to localhost:6379")))

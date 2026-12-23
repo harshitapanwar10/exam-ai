@@ -175,7 +175,7 @@ def test_health_lists_optional_services_without_secrets(client, settings):
     settings.SUPABASE_URL = settings.SUPABASE_SERVICE_ROLE_KEY = ""
     settings.OTP_PROVIDER, settings.STORAGE_BACKEND = "msg91", "supabase"
     body = client.get("/api/v1/health/").json()
-    assert body["optional_services"] == {"sms_otp": "not_configured", "file_storage": "not_configured"}
+    assert body["optional_services"]["sms_otp"] == "not_configured" and body["optional_services"]["file_storage"] == "not_configured"
 
 
 def test_unencoded_hash_or_question_mark_in_password_is_detected():
@@ -209,3 +209,14 @@ def test_pooler_auth_failure_with_plain_user_gets_the_specific_hint(settings):
     settings.DATABASES = {"default": {"HOST": "aws-1-eu-west-2.pooler.supabase.com", "USER": "postgres.abc"}}
     assert classify_db_error(Exception('FATAL: password authentication failed for user "postgres.abc"')) == "wrong_password"
     assert "postgres.<project-ref>" in HINTS["pooler_user_format"]
+
+
+def test_health_reports_ocr_engine_state(client, monkeypatch):
+    from apps.core import views
+    views._ocr_status.cache_clear()
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert client.get("/api/v1/health/").json()["optional_services"]["ocr"] == "not_installed"
+    views._ocr_status.cache_clear()
+    monkeypatch.undo()
+    assert client.get("/api/v1/health/").json()["optional_services"]["ocr"] == "ready"      # this machine has Tesseract with eng+hin
+    views._ocr_status.cache_clear()

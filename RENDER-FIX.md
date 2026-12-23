@@ -98,14 +98,36 @@ Notes:
 * If an upload fails, the message now names the cause (e.g. "the bucket does not exist", "Supabase rejected the secret key") and Render → Logs has a line `Supabase storage upload failed: HTTP … reason=…` (the key is never logged).
 * The key must belong to the same project as `SUPABASE_URL`, with no spaces or quotes around it.
 
-OCR of scanned/photo papers needs Tesseract, which the plain Python Render service does not have (typed PDFs work; scans say "OCR engine not installed"). Full OCR needs the Docker/Blueprint setup (`render.yaml`).
+### OCR for scanned papers (Hindi + English) — needs the Docker service
+Render's plain "Python" service cannot install Tesseract, so scanned papers fail with "The OCR engine (Tesseract) is not installed". The repository's `examai-backend/Dockerfile` already installs Tesseract with English (`eng`) and Hindi (`hin`). You must run the backend as a **Docker** service (this is free too). Render cannot convert an existing Python service, so you create a **new** one:
+
+1. Render → **New +** → **Web Service** → pick the `exam-ai` repository.
+2. **Name:** `exam-ai-ocr` (any name). **Language:** `Docker`. **Branch:** `main`. **Root Directory:** `examai-backend`. **Instance Type:** `Free`.
+3. Leave **Start Command / Docker Command empty** (the image starts itself with migrations first).
+4. Under **Environment**, add the same variables as the old service (Part A, B, C). Copy them one by one from the old service's Environment page. Do **not** add `PORT`.
+5. Click **Create Web Service** and wait for the first build (about 5–10 minutes).
+6. Open `https://<new-service>.onrender.com/api/v1/health/`. You want `"status":"ok"` and `"ocr":"ready"` under `optional_services`.
+7. The new service has a **new address**. Website service → Environment → set `VITE_API_URL` to the new address (no `/` at the end) → **Manual Deploy → Clear build cache & deploy**. (`DJANGO_ALLOWED_HOSTS` is trusted automatically for the Render address; `CORS_ALLOWED_ORIGINS` stays your website address.)
+8. When everything works, you can suspend or delete the old Python service so you do not run two.
+
+How it behaves:
+* **Typed PDFs** are read from their text layer with **no OCR** (fast). Only pages without usable text are OCR'd, page by page (Hindi + English together, `hin+eng`).
+* The upload now returns at once; the paper page shows live progress ("Reading page 3 of 10") while a background thread in the same server does the work, so long OCR cannot hit the request time limit.
+* `health` → `optional_services.ocr`: `ready`, `not_installed` (you are still on the Python service), or `missing_language_hin`.
+
+**Render Free limits (be honest with yourself about these):**
+* Only 512 MB RAM and a small CPU share. Scanning is slow: expect roughly half a minute or more per Hindi page. The image is set to one process, one OCR thread and 150-dpi pages to save memory (`OCR_DPI`, `WEB_CONCURRENCY`; you can raise `OCR_DPI` to `200` for sharper text at the cost of memory).
+* Upload scanned papers of about 10 pages at a time. A very large scan can run out of memory, and Render then restarts the server; press **reprocess** on the paper afterwards.
+* The free service sleeps after 15 minutes without visits and takes about a minute to wake. Keep the paper's page open while it is being read (it checks progress every 2 seconds). If the server restarts in the middle, the paper stays "processing"; press **reprocess**.
+* OCR is never perfect on poor scans or handwriting: always check the questions in "awaiting verification" before making a test.
+* I could not build the Docker image here (no Docker engine in my workspace). The Dockerfile only adds `tesseract-ocr`, `tesseract-ocr-eng` and `tesseract-ocr-hin` through apt and was already in the repository; the first Render build is its real test. If the build fails, send me the last lines of the build log.
 
 ## D. Optional background services
 **You do not need Redis or a worker on Render Free.**
-* Paper processing (reading the PDF and saving the MCQs) now runs inside the upload request when no queue is available. A typed PDF takes a few seconds. Nothing needs to be set: with no `REDIS_URL`, the server does this automatically (`CELERY_EAGER` is optional; `True` is the same thing, `False` turns it off).
+* Paper processing (reading the PDF and saving the MCQs) runs inside the server (in a background thread) when no queue is available; the paper page shows progress. A typed PDF takes a few seconds. Nothing needs to be set: with no `REDIS_URL`, the server does this automatically (`CELERY_EAGER` is optional; `True` is the same thing, `False` turns it off).
 * If you *do* add `REDIS_URL` but Redis cannot be reached, the paper is still processed in the request (before this fix it failed with "The processing queue is unavailable").
 * Only if you deploy a separate worker later: set `REDIS_URL` and `CELERY_EAGER=False`.
-* **Scanned PDFs / photos** need OCR (Tesseract), which Render's plain Python service does not have. They end as "failed — The OCR engine (Tesseract) is not installed on the server". Use typed (text) PDFs, or move the backend to the Docker setup in `render.yaml`.
+* **Scanned PDFs / photos** need OCR (Tesseract): see the Docker steps at the end of Part C.
 * Very large papers may be slow in the request; split them into smaller files.
 
 ## E. Final deployment and testing

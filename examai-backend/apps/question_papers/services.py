@@ -1,8 +1,10 @@
 """Upload, enqueue, review and lifecycle operations for question papers."""
 import hashlib
 import logging
+import threading
 import uuid
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import ProtectedError
 from django.utils import timezone
@@ -27,23 +29,50 @@ def papers_visible_to(user):
     return qs if has_perm(user, REVIEW_PAPERS) else qs.filter(uploaded_by=user)
 
 
+def _close_thread_connections():
+    from django.db import connections
+    connections.close_all()
+
+
+def _run_here(paper_id):
+    """Process the paper in this process (no worker). The pipeline records its own failures on the paper."""
+    from .tasks import process_paper_task
+    try:
+        process_paper_task.apply(args=[str(paper_id)])
+    except Exception:
+        log.exception("could not process paper %s", paper_id)
+        UploadedPaper.objects.filter(pk=paper_id).update(
+            status=S.FAILED, error_message="Processing could not start. Use 'reprocess' to retry.")
+
+
+def _run_here_maybe_in_background(paper_id):
+    """OCR of a scanned paper can take minutes - longer than a web request may last. With PROCESS_IN_BACKGROUND_THREAD the
+    upload returns at once and a thread in this same server finishes the work while the page shows live progress."""
+    if not settings.PROCESS_IN_BACKGROUND_THREAD:
+        return _run_here(paper_id)
+
+    def job():
+        try:
+            _run_here(paper_id)
+        finally:
+            _close_thread_connections()
+    threading.Thread(target=job, name=f"process-paper-{paper_id}", daemon=True).start()
+
+
 def enqueue_processing(paper_id):
-    """Hand the paper to the Celery worker. If no queue is reachable (e.g. Render Free: no Redis/worker), process it right
-    here instead, so a paper is never stuck or lost. Typed PDFs take a few seconds."""
+    """Hand the paper to the Celery worker. If no queue is wanted/reachable (Render Free: no Redis, no worker), process it in
+    this server instead, so a paper is never stuck or lost."""
     from .tasks import process_paper_task
     UploadedPaper.objects.filter(pk=paper_id).update(status=S.QUEUED, current_step="Queued", progress_percent=1, error_message="")
+    if settings.CELERY_TASK_ALWAYS_EAGER:
+        return _run_here_maybe_in_background(paper_id)
     try:
         res = process_paper_task.delay(str(paper_id))
         UploadedPaper.objects.filter(pk=paper_id).update(task_id=getattr(res, "id", "") or "")
         return
     except Exception:
-        log.exception("processing queue unreachable for paper %s - processing it inside this request instead", paper_id)
-    try:
-        process_paper_task.apply(args=[str(paper_id)])          # runs synchronously in this process; the pipeline records its own failures
-    except Exception:
-        log.exception("could not process paper %s", paper_id)
-        UploadedPaper.objects.filter(pk=paper_id).update(
-            status=S.FAILED, error_message="Processing could not start. Use 'reprocess' to retry.")
+        log.exception("processing queue unreachable for paper %s - processing it in this server instead", paper_id)
+    _run_here_maybe_in_background(paper_id)
 
 
 def create_paper(*, user, files: list, title, examination=None, subject=None, exam_year=None, is_previous_year=False,

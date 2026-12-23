@@ -49,6 +49,9 @@ if _fixed_user:
     DATABASES["default"]["USER"] = _fixed_user  # noqa: F405 - same login Supabase requires on its pooler; the password is unchanged
 DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")  # noqa: F405
 
+if not env("PROCESS_IN_BACKGROUND_THREAD"):
+    PROCESS_IN_BACKGROUND_THREAD = True     # production: never hold a web request open for minutes of OCR
+
 # Redis is optional: without REDIS_URL the cache lives in each web process (fine for one small service).
 if not env("REDIS_URL"):
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "examai"}}  # noqa: F405

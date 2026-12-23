@@ -99,6 +99,8 @@ CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = REDIS_URL
 # No worker/Redis (e.g. Render Free)? Jobs then run inside the web request. Explicit CELERY_EAGER wins; otherwise eager only when REDIS_URL is not set.
 CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_EAGER", not os.environ.get("REDIS_URL"))
+# When jobs run inside the web server (no worker), finish them in a background thread so a long OCR job cannot hit the request timeout.
+PROCESS_IN_BACKGROUND_THREAD = env_bool("PROCESS_IN_BACKGROUND_THREAD", False)
 CELERY_BROKER_CONNECTION_TIMEOUT = 5
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = False
 CELERY_BROKER_TRANSPORT_OPTIONS = {"socket_connect_timeout": 2, "max_retries": 1}
