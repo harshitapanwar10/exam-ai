@@ -316,3 +316,42 @@ def test_bootstrap_admin_creates_first_superuser_only_once_and_rejects_weak_pass
     monkeypatch.setenv("BOOTSTRAP_ADMIN_USERNAME", "owner2")
     call_command("bootstrap_admin")                          # a superuser exists -> no-op
     assert not User.objects.filter(username="owner2").exists()
+
+
+def test_demo_mode_registration_flow_shows_code_expires_and_cannot_be_reused(client, settings):
+    settings.OTP_PROVIDER = "demo"
+    r = send(client)
+    assert r.status_code == 200 and r.data["delivery"] == "demo" and "DEMO MODE" in r.data["detail"]
+    c = r.data["demo_code"]
+    assert len(c) == 6 and c.isdigit() and r.data["expires_in_seconds"] == 300
+    assert client.post(URL + "register/otp/verify/", {"phone": "9876543210", "code": "000000" if c != "000000" else "111111"}).status_code == 400
+    ok = client.post(URL + "register/otp/verify/", {"phone": "9876543210", "code": c})
+    assert ok.status_code == 200 and ok.data["verification_token"]
+    tok = ok.data["verification_token"]
+    body = {"verification_token": tok, "full_name": "Demo User", "username": "demouser1", "password": "Demo-Pass-12345", "confirm_password": "Demo-Pass-12345"}
+    assert client.post(URL + "register/", body).status_code == 201
+    assert client.post(URL + "register/", body).status_code >= 400          # the proof token is single use
+    assert client.post(URL + "register/otp/verify/", {"phone": "9876543210", "code": c}).status_code == 400   # the code is used up
+
+
+def test_demo_mode_resend_cooldown_and_attempt_limit(client, settings):
+    settings.OTP_PROVIDER = "demo"
+    assert send(client, "9123456789").status_code == 200
+    assert send(client, "9123456789").status_code == 429                      # cool-down
+    for _ in range(settings.OTP_MAX_ATTEMPTS):
+        client.post(URL + "register/otp/verify/", {"phone": "9123456789", "code": "123456"})
+    # after the allowed wrong guesses even a right-looking code is refused
+    code_ = otp.DemoProvider.last.get("+919123456789")
+    assert client.post(URL + "register/otp/verify/", {"phone": "9123456789", "code": code_ or "654321"}).status_code == 400
+
+
+def test_demo_mode_never_resets_passwords_by_sms_code_on_screen(client, settings):
+    settings.OTP_PROVIDER = "demo"
+    r = client.post(URL + "password/forgot/", {"phone": "9876500000"})
+    assert r.status_code == 503 and r.json()["error"]["code"] == "otp_not_configured"
+    assert "demo_code" not in r.content.decode()
+
+
+def test_demo_code_is_not_returned_for_real_sms_provider(settings):
+    settings.OTP_PROVIDER = "msg91"
+    assert "demo_code" not in otp.delivery_info("+919876543210")

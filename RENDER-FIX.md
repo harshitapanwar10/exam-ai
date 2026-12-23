@@ -72,16 +72,15 @@ The health page also shows `optional_services` (`sms_otp`, `file_storage`). `not
 
 You can already sign in at `/admin` with the Super Admin from `BOOTSTRAP_ADMIN_*`.
 
-## B. SMS OTP (needed so students can register)
-Needs a separate **MSG91** account with an approved SMS template (DLT registration in India).
+## B. Registration code (FREE demo OTP — no SMS account)
+Add one variable:
 
-| Name | Value | |
-|---|---|---|
-| `OTP_PROVIDER` | `msg91` (this is also the default in production) | public |
-| `MSG91_AUTH_KEY` | from MSG91 | **SECRET** |
-| `MSG91_TEMPLATE_ID` | from MSG91 | public-ish |
+| Name | Value |
+|---|---|
+| `OTP_PROVIDER` | `demo` |
 
-Until these are set, pressing "Send code" shows: *"SMS verification is not set up on this server yet…"* (a safe, clear message; nothing breaks). Real SMS delivery has **not** been tested by me.
+What happens: no SMS is sent. The registration screen says **DEMO MODE — no SMS was sent** and shows the 6-digit code (valid 5 minutes, 60 s resend wait, 5 wrong tries allowed). This does **not** prove the number belongs to the user; it is for a college demo. Password reset by SMS is switched off in demo mode (use the email link or ask the admin). Details: `examai-backend/docs/FREE_OTP.md`.
+Real SMS (`OTP_PROVIDER=msg91` + `MSG91_AUTH_KEY` + `MSG91_TEMPLATE_ID`) is optional, paid, and untested by me. Firebase phone login is not free (needs the paid Blaze plan), so it is not used.
 
 ## C. PDF storage and OCR (needed to upload papers)
 Uses your Supabase account (already created).

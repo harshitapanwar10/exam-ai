@@ -97,6 +97,16 @@ class ConsoleProvider:
         log.warning("DEV OTP for %s: %s", phone, code)
 
 
+class DemoProvider:
+    """FREE demo mode (OTP_PROVIDER=demo): NO SMS is sent. The code is handed back to the screen so a college demo can run
+    without any paid service. It proves nothing about phone ownership, so it must be switched on deliberately and the app
+    says so everywhere. Not used for password reset (see request_phone_password_reset)."""
+    last: dict = {}
+
+    def send(self, phone, code):
+        DemoProvider.last[phone] = code         # read once by delivery_info() in the same request; never logged
+
+
 class MemoryProvider:
     """Tests only: records messages."""
     sent: list = []
@@ -107,7 +117,7 @@ class MemoryProvider:
 
 def get_provider():
     name = settings.OTP_PROVIDER
-    return {"msg91": MSG91Provider, "console": ConsoleProvider, "memory": MemoryProvider}[name]()
+    return {"msg91": MSG91Provider, "console": ConsoleProvider, "demo": DemoProvider, "memory": MemoryProvider}[name]()
 
 
 # ------------------------------------------------------------------ issue / verify
@@ -182,6 +192,8 @@ def delivery_info(phone: str) -> dict:
     production settings refuse the console provider."""
     if settings.OTP_PROVIDER == "msg91":
         return {"delivery": "sms"}
+    if settings.OTP_PROVIDER == "demo":
+        return {"delivery": "demo", "demo_code": DemoProvider.last.pop(phone, None)}
     info = {"delivery": "development"}
     if settings.OTP_PROVIDER == "console" and settings.DEBUG:
         info["dev_code"] = ConsoleProvider.last.get(phone)

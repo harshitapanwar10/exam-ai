@@ -23,11 +23,13 @@ async function step(name, fn) {
 const ok = (c, m) => { if (!c) throw new Error(m) }
 const shot = n => page.screenshot({ path: `${OUT}/${n}.png` })
 
+const OTP_DEMO = process.env.OTP_MODE === 'demo'   // OTP_MODE=demo when the backend runs with OTP_PROVIDER=demo
 async function register(u) {
   await page.goto(BASE + '/register')
   await page.getByLabel('Mobile number').fill(u.phone)
+  if (OTP_DEMO) await page.getByText('No SMS will be sent; the code appears on the next screen').waitFor()
   await page.getByRole('button', { name: 'Send verification code' }).click()
-  await page.getByText('Development mode — no SMS was sent').waitFor()
+  await page.getByText(OTP_DEMO ? 'DEMO MODE — no SMS was sent' : 'Development mode — no SMS was sent').waitFor()
   const code = await page.locator('.alert.warn b.mono').innerText()
   await page.getByLabel('Verification code').fill(code)
   await page.getByRole('button', { name: 'Verify' }).click()

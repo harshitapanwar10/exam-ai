@@ -33,8 +33,9 @@ class OTPSentSerializer(serializers.Serializer):
     detail = serializers.CharField()
     resend_after_seconds = serializers.IntegerField()
     expires_in_seconds = serializers.IntegerField()
-    delivery = serializers.ChoiceField(choices=["sms", "development"])
+    delivery = serializers.ChoiceField(choices=["sms", "demo", "development"])
     dev_code = serializers.CharField(required=False, help_text="Development mode only (never in production)")
+    demo_code = serializers.CharField(required=False, allow_null=True, help_text="Only when the owner deliberately set OTP_PROVIDER=demo: no SMS is sent")
 
 
 class VerificationTokenSerializer(serializers.Serializer):

@@ -28,6 +28,7 @@ class _Public(GenericAPIView):
 def _sent(wait, phone):
     info = otp.delivery_info(phone)
     msg = ("A verification code has been sent by SMS." if info["delivery"] == "sms"
+           else "DEMO MODE: no SMS was sent. The code is shown on screen." if info["delivery"] == "demo"
            else "Development mode: a code was generated but no SMS was sent.")
     return {"detail": msg, "resend_after_seconds": wait, "expires_in_seconds": settings.OTP_TTL_SECONDS, **info}
 

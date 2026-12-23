@@ -183,6 +183,8 @@ def revoke_session(user, session_id):
 
 def request_phone_password_reset(phone, ip=None):
     """Silently does nothing for unknown numbers (no account enumeration); known numbers get an OTP."""
+    if settings.OTP_PROVIDER == "demo":      # a code shown on screen would let anyone reset anyone's password
+        raise otp.OTPNotConfigured("Password reset by SMS needs a real SMS service and is switched off in demo mode. Use the email link, or ask the admin.")
     user = User.objects.filter(phone=phone, is_active=True, status="active").first()
     if user:
         otp.send_otp(phone, otp.P.PASSWORD_RESET, ip=ip, user=user)

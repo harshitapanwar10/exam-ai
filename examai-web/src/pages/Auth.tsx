@@ -27,12 +27,13 @@ export function Login() {
     </form></Shell>
 }
 
-type Sent = { resend_after_seconds: number; expires_in_seconds: number; delivery: 'sms' | 'development'; dev_code?: string }
+type Sent = { resend_after_seconds: number; expires_in_seconds: number; delivery: 'sms' | 'demo' | 'development'; dev_code?: string; demo_code?: string | null }
 
 /** Shared "enter mobile -> receive code" UI note: honest about development mode. */
 export function DeliveryNote({ sent }: { sent: Sent | null }) {
   if (!sent) return null
   if (sent.delivery === 'sms') return <Alert kind="ok">A code was sent by SMS. It expires in {Math.round(sent.expires_in_seconds / 60)} minutes.</Alert>
+  if (sent.delivery === 'demo') return <Alert kind="warn"><b>DEMO MODE — no SMS was sent.</b> This free demo does not verify that the number is yours.{sent.demo_code && <> Your code is <b className="mono">{sent.demo_code}</b>. It expires in {Math.round(sent.expires_in_seconds / 60)} minutes.</>}</Alert>
   return <Alert kind="warn"><b>Development mode — no SMS was sent.</b> The server is not connected to an SMS provider.{sent.dev_code && <> Your code is <b className="mono">{sent.dev_code}</b>.</>}</Alert>
 }
 
@@ -50,6 +51,8 @@ export function Register() {
   const [f, setF] = useState({ full_name: '', username: '', email: '', password: '', confirm_password: '' })
   const [err, setErr] = useState(''); const [fe, setFe] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(false)
   const wait = useCountdown(sent?.resend_after_seconds ?? 0)
+  const [demo, setDemo] = useState(false)
+  useEffect(() => { api<any>('/health/', { auth: false }).then(h => setDemo(h?.optional_services?.sms_otp === 'demo_mode_no_sms')).catch(() => {}) }, [])
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault(); setBusy(true); setErr('')
@@ -75,6 +78,7 @@ export function Register() {
   return <Shell title="Create your account" sub={step === 1 ? 'First, verify your mobile number.' : step === 2 ? `Enter the code sent to ${phone}` : 'Almost done — choose your username and password.'}>
     <div className="steps"><i className="on" /><i className={step > 1 ? 'on' : ''} /><i className={step > 2 ? 'on' : ''} /></div>
     {step === 1 && <form className="stack-sm" onSubmit={send}>
+      {demo && <Alert kind="warn"><b>DEMO MODE.</b> No SMS will be sent; the code appears on the next screen.</Alert>}
       <Field label="Mobile number" type="tel" inputMode="tel" placeholder="98765 43210" value={phone} onChange={e => setPhone(e.target.value)} hint="10-digit Indian mobile, or +country code for others." required autoFocus />
       {err && <Alert kind="err">{err}</Alert>}
       <Btn variant="primary" className="block" busy={busy} type="submit">Send verification code</Btn>

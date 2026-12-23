@@ -95,8 +95,8 @@ envVarGroups:
         value: supabase
       - key: SUPABASE_STORAGE_BUCKET
         value: question-papers
-      - key: OTP_PROVIDER
-        value: msg91
+      - key: OTP_PROVIDER             # demo = free, no SMS, code shown on screen (college project). Use msg91 only if you have a paid SMS account.
+        value: demo
   # Secrets: Render asks you to type these (they are NOT stored in GitHub)
   - name: examai-secrets
     envVars:
@@ -107,10 +107,6 @@ envVarGroups:
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
-      - key: MSG91_AUTH_KEY
-        sync: false
-      - key: MSG91_TEMPLATE_ID
         sync: false
       - key: BOOTSTRAP_ADMIN_USERNAME
         sync: false

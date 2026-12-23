@@ -237,3 +237,10 @@ def test_production_fixes_plain_postgres_user_on_pooler_from_supabase_url_and_ne
     assert r.returncode == 0 and "postgres.jmajairtxctszurvbxnq" in r.stderr and "TopSecretPw1" not in r.stderr + r.stdout
     r = _prod(DATABASE_URL="postgresql://postgres:TopSecretPw1@aws-1-eu-west-2.pooler.supabase.com:5432/postgres", SUPABASE_URL=None)
     assert r.returncode != 0 and "postgres.<project-ref>" in r.stderr and "TopSecretPw1" not in r.stderr
+
+
+def test_production_accepts_free_demo_otp_mode_only_when_chosen_and_warns_loudly():
+    r = _prod(OTP_PROVIDER="demo", MSG91_AUTH_KEY=None, MSG91_TEMPLATE_ID=None)
+    assert r.returncode == 0 and "OK False demo" in r.stdout and "OTP DEMO MODE is ON" in r.stderr, r.stderr[-500:]
+    unset = _prod(OTP_PROVIDER=None, MSG91_AUTH_KEY=None, MSG91_TEMPLATE_ID=None)
+    assert "OK False msg91" in unset.stdout                     # never demo by accident

@@ -31,8 +31,8 @@ if STORAGE_BACKEND != "supabase":
     _problems.append("Production must use Supabase Storage (STORAGE_BACKEND=supabase); local disk is not permanent.")
 if not env("OTP_PROVIDER"):
     OTP_PROVIDER = "msg91"            # the real SMS provider; without keys, sending a code fails with a clear message
-if OTP_PROVIDER != "msg91":
-    _problems.append("OTP_PROVIDER must be msg91 in production (console/memory would expose or skip codes).")
+if OTP_PROVIDER not in ("msg91", "demo"):
+    _problems.append("OTP_PROVIDER must be msg91 (real SMS) or demo (free, no SMS, code shown on screen) in production.")
 if not env("DATABASE_URL"):
     _problems.append("DATABASE_URL is not set on this service (it would silently fall back to localhost). Add it in Render > Environment.")
 from config.env import supabase_pooler_user_problem as _pooler_check  # noqa: E402
@@ -60,7 +60,9 @@ _startup = _logging.getLogger("examai.startup")
 if _fixed_user:
     _startup.warning(_pooler_msg)
 _startup.warning("Database settings: %s", _describe(DATABASES["default"]))  # noqa: F405 - the password is never logged
-if not (MSG91_AUTH_KEY and MSG91_TEMPLATE_ID):
+if OTP_PROVIDER == "demo":
+    _startup.warning("OTP DEMO MODE is ON (OTP_PROVIDER=demo): no SMS is sent and the code is shown on screen. Not real phone verification.")
+elif not (MSG91_AUTH_KEY and MSG91_TEMPLATE_ID):
     _startup.warning("SMS not configured (MSG91_AUTH_KEY / MSG91_TEMPLATE_ID): the website runs, but new users cannot register yet.")
 if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY):
     _startup.warning("Storage not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY): the website runs, but uploading papers will fail.")

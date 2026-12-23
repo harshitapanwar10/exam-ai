@@ -1,3 +1,5 @@
+> **OPTIONAL and PAID.** EXAMAI works free with `OTP_PROVIDER=demo` (see `docs/FREE_OTP.md`). Use this file only if you later buy real SMS.
+
 # MSG91 mobile OTP — configuration, testing and what is (not) verified
 
 > **Honest status:** the MSG91 integration is written and unit-tested against a *simulated* provider and a *simulated* MSG91 error reply.
