@@ -106,3 +106,19 @@ def test_upload_error_names_the_real_cause_without_leaking_the_key(monkeypatch, 
     assert "rejected the secret key" in str(e.value.detail) or "400" in str(e.value.detail)
     assert "TOPSECRETVALUE" not in str(e.value.detail) and "TOPSECRETVALUE" not in caplog.text
     assert "bucket=b" in caplog.text and "reason=" in caplog.text           # diagnosable from the Render logs
+
+
+def test_render_free_flow_supabase_storage_no_redis_typed_pdf_becomes_questions(monkeypatch, auth, student, django_capture_on_commit_callbacks):
+    """Upload -> Supabase Storage -> (queue unreachable) -> inline processing -> extracted MCQs saved and listed."""
+    from apps.question_papers.tasks import process_paper_task
+    monkeypatch.setattr(process_paper_task, "delay", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("Error 111 connecting to localhost:6379")))
+    key = "sb_secret_FLOWKEY"
+    install(monkeypatch, FakeSupabase(key, buckets={"question-papers"}))
+    with override_settings(STORAGE_BACKEND="supabase", SUPABASE_URL="https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY=key,
+                           SUPABASE_STORAGE_BUCKET="question-papers"):
+        c, r = upload(auth, student, django_capture_on_commit_callbacks)
+        assert r.status_code == 201, r.data
+        d = c.get(f"/api/v1/papers/{r.data['id']}/").data
+        assert d["status"] == "awaiting_verification" and d["questions_found"] == 3 and not d.get("error_message")
+        qs = c.get(f"/api/v1/papers/{r.data['id']}/questions/").data["results"]
+        assert len(qs) == 3 and all(len(q["options"]) == 4 for q in qs)

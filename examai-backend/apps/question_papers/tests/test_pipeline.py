@@ -113,11 +113,21 @@ def test_storage_failure_leaves_no_paper(student, monkeypatch):
     assert not UploadedPaper.objects.exists()
 
 
-def test_broker_down_marks_failed_not_lost(student, monkeypatch, django_capture_on_commit_callbacks):
+def test_broker_down_processes_inline_instead_of_failing(student, monkeypatch, django_capture_on_commit_callbacks):
     from apps.question_papers.tasks import process_paper_task
     monkeypatch.setattr(process_paper_task, "delay", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("redis down")))
     p = upload(student, "a.pdf", f.make_pdf(f.EN_QUESTIONS), django_capture_on_commit_callbacks)
-    assert p.status == "failed" and "queue is unavailable" in p.error_message
+    assert p.status == "awaiting_verification" and p.error_message == ""          # processed inside the request
+    assert p.questions.count() == 3
+
+
+def test_broker_down_and_inline_also_fails_marks_failed_not_lost(student, monkeypatch, django_capture_on_commit_callbacks):
+    from apps.question_papers.tasks import process_paper_task
+    boom = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("redis down"))
+    monkeypatch.setattr(process_paper_task, "delay", boom)
+    monkeypatch.setattr(process_paper_task, "apply", boom)
+    p = upload(student, "a.pdf", f.make_pdf(f.EN_QUESTIONS), django_capture_on_commit_callbacks)
+    assert p.status == "failed" and "reprocess" in p.error_message
 
 
 def test_ocr_engine_missing_reported(student, monkeypatch, django_capture_on_commit_callbacks):

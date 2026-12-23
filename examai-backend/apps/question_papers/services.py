@@ -28,16 +28,22 @@ def papers_visible_to(user):
 
 
 def enqueue_processing(paper_id):
-    """Send the paper to Celery. If the broker is down the paper is marked failed (never silently lost)."""
+    """Hand the paper to the Celery worker. If no queue is reachable (e.g. Render Free: no Redis/worker), process it right
+    here instead, so a paper is never stuck or lost. Typed PDFs take a few seconds."""
     from .tasks import process_paper_task
+    UploadedPaper.objects.filter(pk=paper_id).update(status=S.QUEUED, current_step="Queued", progress_percent=1, error_message="")
     try:
-        UploadedPaper.objects.filter(pk=paper_id).update(status=S.QUEUED, current_step="Queued", progress_percent=1, error_message="")
         res = process_paper_task.delay(str(paper_id))
         UploadedPaper.objects.filter(pk=paper_id).update(task_id=getattr(res, "id", "") or "")
+        return
     except Exception:
-        log.exception("could not enqueue paper %s", paper_id)
+        log.exception("processing queue unreachable for paper %s - processing it inside this request instead", paper_id)
+    try:
+        process_paper_task.apply(args=[str(paper_id)])          # runs synchronously in this process; the pipeline records its own failures
+    except Exception:
+        log.exception("could not process paper %s", paper_id)
         UploadedPaper.objects.filter(pk=paper_id).update(
-            status=S.FAILED, error_message="The processing queue is unavailable. Use 'reprocess' to retry shortly.")
+            status=S.FAILED, error_message="Processing could not start. Use 'reprocess' to retry.")
 
 
 def create_paper(*, user, files: list, title, examination=None, subject=None, exam_year=None, is_previous_year=False,

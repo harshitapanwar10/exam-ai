@@ -101,8 +101,12 @@ Notes:
 OCR of scanned/photo papers needs Tesseract, which the plain Python Render service does not have (typed PDFs work; scans say "OCR engine not installed"). Full OCR needs the Docker/Blueprint setup (`render.yaml`).
 
 ## D. Optional background services
-* `CELERY_EAGER` = `True`: paper processing runs inside the web request (no worker needed). Fine to start with; big files may be slow.
-* `REDIS_URL` = Render **Key Value** internal URL: **optional**. Without it, the website uses a simple in-memory cache. Only needed later for a separate worker (then set `CELERY_EAGER` to `False`).
+**You do not need Redis or a worker on Render Free.**
+* Paper processing (reading the PDF and saving the MCQs) now runs inside the upload request when no queue is available. A typed PDF takes a few seconds. Nothing needs to be set: with no `REDIS_URL`, the server does this automatically (`CELERY_EAGER` is optional; `True` is the same thing, `False` turns it off).
+* If you *do* add `REDIS_URL` but Redis cannot be reached, the paper is still processed in the request (before this fix it failed with "The processing queue is unavailable").
+* Only if you deploy a separate worker later: set `REDIS_URL` and `CELERY_EAGER=False`.
+* **Scanned PDFs / photos** need OCR (Tesseract), which Render's plain Python service does not have. They end as "failed — The OCR engine (Tesseract) is not installed on the server". Use typed (text) PDFs, or move the backend to the Docker setup in `render.yaml`.
+* Very large papers may be slow in the request; split them into smaller files.
 
 ## E. Final deployment and testing
 1. Part A → health page shows `ok`.

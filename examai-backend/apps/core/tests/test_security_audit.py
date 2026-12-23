@@ -244,3 +244,19 @@ def test_production_accepts_free_demo_otp_mode_only_when_chosen_and_warns_loudly
     assert r.returncode == 0 and "OK False demo" in r.stdout and "OTP DEMO MODE is ON" in r.stderr, r.stderr[-500:]
     unset = _prod(OTP_PROVIDER=None, MSG91_AUTH_KEY=None, MSG91_TEMPLATE_ID=None)
     assert "OK False msg91" in unset.stdout                     # never demo by accident
+
+
+def _eager(**env):
+    full = {"DJANGO_SETTINGS_MODULE": "config.settings.prod", "PATH": os.environ["PATH"], "DJANGO_SECRET_KEY": "k" * 60,
+            "DJANGO_ALLOWED_HOSTS": "a.in", "STORAGE_BACKEND": "supabase", "CORS_ALLOWED_ORIGINS": "https://w.in",
+            "DATABASE_URL": "postgresql://postgres.abc:p@h.pooler.supabase.com:5432/postgres", **env}
+    r = subprocess.run([sys.executable, "-c", "import django;django.setup();from django.conf import settings as s;print(s.CELERY_TASK_ALWAYS_EAGER)"],
+                       cwd=BASE, env=full, capture_output=True, text=True, timeout=120)
+    return r.stdout.strip()
+
+
+def test_background_jobs_run_inline_when_there_is_no_redis_and_respect_explicit_choices():
+    assert _eager() == "True"                                                     # Render Free: no Redis, no worker
+    assert _eager(REDIS_URL="redis://r:6379/0") == "False"                        # a real queue is configured
+    assert _eager(REDIS_URL="redis://r:6379/0", CELERY_EAGER="True") == "True"
+    assert _eager(CELERY_EAGER="False") == "False"

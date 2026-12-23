@@ -67,7 +67,7 @@ elif not (MSG91_AUTH_KEY and MSG91_TEMPLATE_ID):
 if not (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY):
     _startup.warning("Storage not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY): the website runs, but uploading papers will fail.")
 if not env("REDIS_URL"):
-    _startup.warning("REDIS_URL not set: using a per-process cache. Background jobs only work with CELERY_EAGER=True.")
+    _startup.warning("REDIS_URL not set: using a per-process cache. Background jobs run inside the web request (no worker needed).")
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", True)

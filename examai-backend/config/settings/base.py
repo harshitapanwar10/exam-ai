@@ -2,6 +2,8 @@
 from datetime import timedelta
 from pathlib import Path
 
+import os
+
 from config.env import database_from_url, env, env_bool, env_float, env_int, env_list
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -95,7 +97,14 @@ REDIS_URL = env("REDIS_URL", "redis://localhost:6379/0")
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": REDIS_URL}}
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = REDIS_URL
-CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_EAGER", False)   # STOPGAP only: run jobs inside the web request when no worker is deployed
+# No worker/Redis (e.g. Render Free)? Jobs then run inside the web request. Explicit CELERY_EAGER wins; otherwise eager only when REDIS_URL is not set.
+CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_EAGER", not os.environ.get("REDIS_URL"))
+CELERY_BROKER_CONNECTION_TIMEOUT = 5
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = False
+CELERY_BROKER_TRANSPORT_OPTIONS = {"socket_connect_timeout": 2, "max_retries": 1}
+CELERY_TASK_IGNORE_RESULT = True                       # task progress lives in the database, not in Celery results
+CELERY_RESULT_BACKEND_TRANSPORT_OPTIONS = {"retry_policy": {"max_retries": 1, "interval_start": 0, "interval_step": 0.2}}
+CELERY_TASK_PUBLISH_RETRY_POLICY = {"max_retries": 1, "interval_start": 0, "interval_step": 0.2, "interval_max": 0.5}
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_TIME_LIMIT = env_int("CELERY_TASK_TIME_LIMIT", 60 * 30)
