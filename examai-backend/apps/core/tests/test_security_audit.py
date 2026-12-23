@@ -166,7 +166,7 @@ def test_dev_otp_code_is_only_ever_exposed_for_console_provider_with_debug(setti
 def _prod(**env):
     full = {"DJANGO_SETTINGS_MODULE": "config.settings.prod", "PATH": os.environ["PATH"], "DJANGO_SECRET_KEY": "k" * 60,
             "DJANGO_ALLOWED_HOSTS": "api.mycompany.in", "STORAGE_BACKEND": "supabase", "SUPABASE_URL": "https://x.supabase.co",
-            "SUPABASE_SERVICE_ROLE_KEY": "srv", "DATABASE_URL": "postgresql://u:p@aws-1-eu-west-2.pooler.supabase.com:5432/postgres", "OTP_PROVIDER": "msg91",
+            "SUPABASE_SERVICE_ROLE_KEY": "srv", "DATABASE_URL": "postgresql://postgres.abc:p@aws-1-eu-west-2.pooler.supabase.com:5432/postgres", "OTP_PROVIDER": "msg91",
             "MSG91_AUTH_KEY": "k1", "MSG91_TEMPLATE_ID": "t1", "CORS_ALLOWED_ORIGINS": "https://app.mycompany.in"}
     full.update(env)
     full = {k: v for k, v in full.items() if v is not None}
@@ -229,3 +229,11 @@ def test_website_starts_without_sms_storage_or_redis_and_features_fail_clearly()
              "DJANGO_ALLOWED_HOSTS": "a.in", "STORAGE_BACKEND": "supabase", "CORS_ALLOWED_ORIGINS": "https://w.in",
              "DATABASE_URL": "postgresql://u:p@h.supabase.com:5432/postgres"})
     assert "locmem" in check.stdout, check.stderr[-400:]
+
+
+def test_production_fixes_plain_postgres_user_on_pooler_from_supabase_url_and_never_logs_password():
+    r = _prod(DATABASE_URL="postgresql://postgres:TopSecretPw1@aws-1-eu-west-2.pooler.supabase.com:5432/postgres",
+              SUPABASE_URL="https://jmajairtxctszurvbxnq.supabase.co")
+    assert r.returncode == 0 and "postgres.jmajairtxctszurvbxnq" in r.stderr and "TopSecretPw1" not in r.stderr + r.stdout
+    r = _prod(DATABASE_URL="postgresql://postgres:TopSecretPw1@aws-1-eu-west-2.pooler.supabase.com:5432/postgres", SUPABASE_URL=None)
+    assert r.returncode != 0 and "postgres.<project-ref>" in r.stderr and "TopSecretPw1" not in r.stderr

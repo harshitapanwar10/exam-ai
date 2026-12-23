@@ -35,11 +35,18 @@ if OTP_PROVIDER != "msg91":
     _problems.append("OTP_PROVIDER must be msg91 in production (console/memory would expose or skip codes).")
 if not env("DATABASE_URL"):
     _problems.append("DATABASE_URL is not set on this service (it would silently fall back to localhost). Add it in Render > Environment.")
+from config.env import supabase_pooler_user_problem as _pooler_check  # noqa: E402
+
+_fixed_user, _pooler_msg = _pooler_check(DATABASES["default"], SUPABASE_URL)  # noqa: F405
+if _fixed_user is None and _pooler_msg:
+    _problems.append(_pooler_msg)
 if _problems:
     raise ImproperlyConfigured(
         "EXAMAI cannot start in production until these are fixed in Render > Environment:\n  - " + "\n  - ".join(_problems)
     )
 
+if _fixed_user:
+    DATABASES["default"]["USER"] = _fixed_user  # noqa: F405 - same login Supabase requires on its pooler; the password is unchanged
 DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")  # noqa: F405
 
 # Redis is optional: without REDIS_URL the cache lives in each web process (fine for one small service).
@@ -50,6 +57,8 @@ import logging as _logging  # noqa: E402
 from config.env import describe_database as _describe  # noqa: E402
 
 _startup = _logging.getLogger("examai.startup")
+if _fixed_user:
+    _startup.warning(_pooler_msg)
 _startup.warning("Database settings: %s", _describe(DATABASES["default"]))  # noqa: F405 - the password is never logged
 if not (MSG91_AUTH_KEY and MSG91_TEMPLATE_ID):
     _startup.warning("SMS not configured (MSG91_AUTH_KEY / MSG91_TEMPLATE_ID): the website runs, but new users cannot register yet.")

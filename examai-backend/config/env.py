@@ -53,6 +53,10 @@ def database_from_url(url, *, ssl_require=False, pooler=False):
         raise ImproperlyConfigured("DATABASE_URL must be a PostgreSQL URL (Supabase PostgreSQL).")
     if "[" in (parsed.netloc.split("@")[0] if "@" in parsed.netloc else ""):
         raise ImproperlyConfigured("DATABASE_URL contains square brackets [ ] in the password part. Remove them: Supabase shows [YOUR-PASSWORD] only as a placeholder.")
+    if parsed.fragment or (parsed.query and "=" not in parsed.query):
+        raise ImproperlyConfigured(
+            "DATABASE_URL looks cut off: the password contains # or ? which is not percent-encoded. "
+            "Write # as %23 and ? as %3F (easiest: reset the password in Supabase to letters and numbers only).")
     options = {}
     query = parse_qs(parsed.query)
     sslmode = query.get("sslmode", ["require" if ssl_require else ""])[0]
@@ -79,3 +83,16 @@ def describe_database(db):
     pw = db.get("PASSWORD") or ""
     return (f"host={db.get('HOST')} port={db.get('PORT')} user={db.get('USER')} name={db.get('NAME')} "
             f"sslmode={db.get('OPTIONS', {}).get('sslmode', '-')} password_length={len(pw)}")
+
+
+def supabase_pooler_user_problem(db, supabase_url=""):
+    """Supabase's pooler (*.pooler.supabase.com) only accepts the user `postgres.<project-ref>`; plain `postgres` is refused
+    with 'password authentication failed'. Returns (fixed_user_or_None, message_or_None). Never touches the password."""
+    host, user = str(db.get("HOST") or "").lower(), db.get("USER") or ""
+    if not host.endswith(".pooler.supabase.com") or "." in user:
+        return None, None
+    ref = (urlparse(supabase_url or "").hostname or "").split(".")[0] if (supabase_url or "").strip() else ""
+    if ref and ref != "localhost":
+        return f"{user}.{ref}", f"DATABASE_URL user was '{user}' but the Supabase pooler needs '{user}.{ref}'; using that (fix DATABASE_URL to remove this warning)."
+    return None, ("DATABASE_URL uses the Supabase pooler with user 'postgres'. The pooler needs 'postgres.<project-ref>' "
+                  "(copy the whole string again from Supabase > Connect > Session pooler).")

@@ -176,3 +176,36 @@ def test_health_lists_optional_services_without_secrets(client, settings):
     settings.OTP_PROVIDER, settings.STORAGE_BACKEND = "msg91", "supabase"
     body = client.get("/api/v1/health/").json()
     assert body["optional_services"] == {"sms_otp": "not_configured", "file_storage": "not_configured"}
+
+
+def test_unencoded_hash_or_question_mark_in_password_is_detected():
+    import pytest
+    from django.core.exceptions import ImproperlyConfigured
+    from config.env import database_from_url
+    for bad in ("postgresql://postgres.abc:Pass#word1@aws-1.pooler.supabase.com:5432/postgres",
+                "postgresql://postgres.abc:Pass?word1@aws-1.pooler.supabase.com:5432/postgres"):
+        with pytest.raises(ImproperlyConfigured) as e:
+            database_from_url(bad)
+        assert ("cut off" in str(e.value) or "could not be read" in str(e.value)) and "Pass" not in str(e.value)
+
+
+def test_plain_postgres_user_on_supabase_pooler_is_detected_and_fixed_without_touching_password():
+    from config.env import database_from_url, supabase_pooler_user_problem
+    db = database_from_url("postgresql://postgres:Secret1@aws-1-eu-west-2.pooler.supabase.com:5432/postgres")
+    user, msg = supabase_pooler_user_problem(db, "https://jmajairtxctszurvbxnq.supabase.co")
+    assert user == "postgres.jmajairtxctszurvbxnq" and "Secret1" not in msg
+    user, msg = supabase_pooler_user_problem(db, "")          # no project ref known -> clear error instead of guessing
+    assert user is None and "postgres.<project-ref>" in msg
+    ok = database_from_url("postgresql://postgres.abc:x@aws-1.pooler.supabase.com:5432/postgres")
+    assert supabase_pooler_user_problem(ok, "") == (None, None)
+    direct = database_from_url("postgresql://postgres:x@db.abc.supabase.co:5432/postgres")
+    assert supabase_pooler_user_problem(direct, "") == (None, None)
+
+
+def test_pooler_auth_failure_with_plain_user_gets_the_specific_hint(settings):
+    from apps.core.dbdiag import HINTS, classify_db_error
+    settings.DATABASES = {"default": {"HOST": "aws-1-eu-west-2.pooler.supabase.com", "USER": "postgres"}}
+    assert classify_db_error(Exception('FATAL: password authentication failed for user "postgres"')) == "pooler_user_format"
+    settings.DATABASES = {"default": {"HOST": "aws-1-eu-west-2.pooler.supabase.com", "USER": "postgres.abc"}}
+    assert classify_db_error(Exception('FATAL: password authentication failed for user "postgres.abc"')) == "wrong_password"
+    assert "postgres.<project-ref>" in HINTS["pooler_user_format"]

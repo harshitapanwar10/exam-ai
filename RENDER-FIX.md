@@ -19,6 +19,19 @@ Do **one step**, then tell me the result before the next one. Secrets (passwords
 
 Everything is split in five parts. **Only Part A is needed for the website to start.** SMS, PDF storage and Redis are added later, one at a time.
 
+## Fix for: `password authentication failed for user "postgres"`
+Look at the user in that message. On Supabase's **Session pooler** the login name is **not** `postgres`; it is `postgres.<project-ref>` (yours: `postgres.jmajairtxctszurvbxnq`). The plain direct-connection string uses `postgres`, and pasting it (or editing only the password) gives exactly this error even with the right password.
+
+Exact `DATABASE_URL` to use in Render (copy the whole thing from Supabase → **Connect → Session pooler**, then replace only the password part):
+
+`postgresql://postgres.jmajairtxctszurvbxnq:YOUR_PASSWORD@aws-1-eu-west-2.pooler.supabase.com:5432/postgres`
+
+* User `postgres.jmajairtxctszurvbxnq`, host `aws-1-eu-west-2.pooler.supabase.com`, port `5432`, database `postgres`.
+* Replace `YOUR_PASSWORD` including **no** square brackets and no spaces. Use a password of letters and numbers only (reset it in Supabase → Settings → Database if unsure). If it has symbols: `@`→`%40`, `#`→`%23`, `?`→`%3F`, `:`→`%3A`, `/`→`%2F`, `%`→`%25`.
+* Render has only one place for this (backend `exam-ai` → Environment → `DATABASE_URL`). The code reads no other database variable, so nothing else can override it. Check you edited the **backend** service, there is no second `DATABASE_URL` row, and press **Save** then redeploy.
+* Safety net added in code: if the user is plain `postgres` on the pooler and `SUPABASE_URL` is set, the server uses `postgres.<ref>` itself and writes a warning in the logs. Without `SUPABASE_URL` it stops with a clear message. The password is never changed or printed, and password checking stays fully on.
+* The health page now says `pooler_user_format` for this exact mistake.
+
 ## A. Required settings to start the website (backend `exam-ai` → Environment)
 
 Settings → **Start Command:** `sh docker/entrypoint.sh web` (it runs migrations, creates the first admin, then starts the server). Build Command stays `pip install -r requirements.txt`.
@@ -28,9 +41,9 @@ Settings → **Start Command:** `sh docker/entrypoint.sh web` (it runs migration
 | `DJANGO_SETTINGS_MODULE` | `config.settings.prod` | public |
 | `DJANGO_SECRET_KEY` | 40+ random letters/numbers, no spaces. Make one: `python -c "import secrets;print(secrets.token_urlsafe(50))"` | **SECRET** |
 | `DJANGO_ALLOWED_HOSTS` | `exam-ai-x2ds.onrender.com` | public |
-| `CORS_ALLOWED_ORIGINS` | your website address, e.g. `https://YOUR-SITE.onrender.com` (`https://`, no `/` at the end) | public |
+| `CORS_ALLOWED_ORIGINS` | `https://exam-ai-1-3sg5.onrender.com` (no `/` at the end) | public |
 | `CSRF_TRUSTED_ORIGINS` | `https://exam-ai-x2ds.onrender.com` | public |
-| `DATABASE_URL` | Supabase → Connect → **Session pooler** string; put your password where `[YOUR-PASSWORD]` is and remove the square brackets | **SECRET** |
+| `DATABASE_URL` | `postgresql://postgres.jmajairtxctszurvbxnq:YOUR_PASSWORD@aws-1-eu-west-2.pooler.supabase.com:5432/postgres` (user must be `postgres.jmajairtxctszurvbxnq`, see the box above) | **SECRET** |
 
 Notes:
 * `DATABASE_URL` special characters in the password: `@`→`%40`, `:`→`%3A`, `/`→`%2F`, `?`→`%3F`, `#`→`%23`, `%`→`%25`. Easiest: reset the Supabase database password to letters and numbers only.
@@ -45,6 +58,7 @@ Save → **Manual Deploy → Deploy latest commit**. Then open `https://exam-ai-
 
 | `database_problem` | Do this |
 |---|---|
+| `pooler_user_format` | The user is plain `postgres`; use `postgres.jmajairtxctszurvbxnq` (see the box above) |
 | `database_url_not_set` | `DATABASE_URL` is missing on **this** service (not the website), or the name has a typo/space |
 | `wrong_password` | Supabase → Settings → Database → Reset database password; paste the new one into `DATABASE_URL` |
 | `wrong_user_or_host` | Copy the whole string again from Connect → Session pooler; user looks like `postgres.jmajairtxctszurvbxnq` |
