@@ -76,7 +76,7 @@ def enqueue_processing(paper_id):
 
 
 def create_paper(*, user, files: list, title, examination=None, subject=None, exam_year=None, is_previous_year=False,
-                 allow_duplicate=False) -> UploadedPaper:
+                 allow_duplicate=False, auto_answer_key=False, text_encoding="auto") -> UploadedPaper:
     blobs = []
     for f in files:
         data = f.read()
@@ -104,7 +104,7 @@ def create_paper(*, user, files: list, title, examination=None, subject=None, ex
                 id=paper_id, uploaded_by=user, title=title.strip(), original_filename=safe_filename(blobs[0][0]),
                 storage_location=folder, file_format=kinds[0], file_size=sum(len(d) for _, d in blobs),
                 content_hash=content_hash, examination=examination, subject=subject, exam_year=exam_year,
-                is_previous_year=is_previous_year, status=S.UPLOADED, page_count=len(blobs) if kinds[0] != "pdf" else 0)
+                is_previous_year=is_previous_year, auto_answer_key=auto_answer_key, text_encoding=text_encoding, status=S.UPLOADED, page_count=len(blobs) if kinds[0] != "pdf" else 0)
             for i, ((name, data), kind, h) in enumerate(zip(blobs, kinds, hashes)):
                 path = f"{folder}/{i:03d}-{safe_filename(name)}"
                 content_type = ALLOWED_EXT["jpg" if kind == "jpg" else kind]

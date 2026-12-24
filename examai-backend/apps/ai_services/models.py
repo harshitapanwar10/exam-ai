@@ -45,6 +45,8 @@ class AIJob(TimeStampedModel):
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="ai_jobs")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED, db_index=True)
     force = models.BooleanField(default=False)
+    question_ids = models.JSONField(default=list, blank=True)       # [] = whole paper; otherwise only these questions
+    only_missing = models.BooleanField(default=False)                # retry: only questions with no usable answer
     total = models.PositiveIntegerField(default=0)
     processed = models.PositiveIntegerField(default=0)
     source_supported = models.PositiveIntegerField(default=0)

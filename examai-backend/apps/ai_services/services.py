@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 
 from apps.core.exceptions import Conflict, DomainError, Forbidden
+from apps.core.jobs import dispatch
 from apps.questions.services import can_edit_question
 
 from . import providers, quota
@@ -8,7 +9,7 @@ from .models import AIJob
 from .tasks import generate_answers_task
 
 
-def start_answer_job(paper, user, *, force=False) -> AIJob:
+def start_answer_job(paper, user, *, force=False, question_ids=None, only_missing=False) -> AIJob:
     from apps.question_papers.models import UploadedPaper
     from apps.core.permissions import has_perm, REVIEW_PAPERS, VERIFY_ANSWERS
     if not (paper.uploaded_by_id == user.pk or has_perm(user, REVIEW_PAPERS) or has_perm(user, VERIFY_ANSWERS)):
@@ -26,8 +27,48 @@ def start_answer_job(paper, user, *, force=False) -> AIJob:
     quota.check_paper_job_quota(user)
     try:
         with transaction.atomic():
-            job = AIJob.objects.create(paper=paper, requested_by=user, force=force)
+            ids = [str(i) for i in (question_ids or [])]
+            if ids and paper.questions.filter(pk__in=ids).count() != len(set(ids)):
+                raise DomainError("Some selected questions do not belong to this paper.", "bad_question_selection")
+            job = AIJob.objects.create(paper=paper, requested_by=user, force=force or bool(ids), question_ids=ids, only_missing=only_missing)
     except IntegrityError:
         raise Conflict("Answer generation is already running for this paper.", "ai_job_active")
-    transaction.on_commit(lambda: generate_answers_task.delay(str(job.pk)))
+    def fail_job():
+        AIJob.objects.filter(pk=job.pk, status__in=["queued", "running"]).update(status="failed", error="Could not start answer generation. Try again.")
+    transaction.on_commit(lambda: dispatch(generate_answers_task, str(job.pk), on_error=fail_job))
     return job
+
+
+def ai_status() -> dict:
+    """What the website may know about the AI set-up (never the key)."""
+    from django.conf import settings
+    try:
+        p = providers.get_provider()
+        return {"configured": True, "provider": p.name, "model": p.model,
+                "internet_research": bool(settings.AI_WEB_SEARCH and p.supports_sources)}
+    except providers.AIConfigurationError:
+        return {"configured": False, "provider": None, "model": None, "internet_research": False}
+
+
+def paper_answer_summary(paper) -> dict:
+    """Counts for the answer-key page header."""
+    from apps.questions.models import CorrectAnswer
+    S = CorrectAnswer.Status
+    qs = paper.questions.filter(is_duplicate=False).select_related("answer")
+    out = {"total": 0, "with_answer": 0, "ai_suggested": 0, "source_supported": 0, "verified_or_corrected": 0, "needs_manual": 0, "no_answer": 0}
+    for q in qs:
+        out["total"] += 1
+        a = getattr(q, "answer", None)
+        if a is None:
+            out["no_answer"] += 1
+        elif not a.correct_option:
+            out["needs_manual"] += 1
+        else:
+            out["with_answer"] += 1
+            if a.verification_status == S.AI_SUGGESTED:
+                out["ai_suggested"] += 1
+            elif a.verification_status == S.SOURCE_SUPPORTED:
+                out["source_supported"] += 1
+            else:
+                out["verified_or_corrected"] += 1
+    return out

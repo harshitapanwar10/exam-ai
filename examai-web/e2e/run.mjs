@@ -107,10 +107,10 @@ await step('9 exam: timer, palette navigation, mark for review, autosave, answer
   await page.reload(); await page.getByRole('timer').waitFor()
   await page.getByRole('button', { name: /Question 1: answered/ }).waitFor()
 })
-await step('10 submit test -> result computed server-side (2 correct, 1 wrong, 2 skipped = +2 -0.25 = 1.75)', async () => {
+await step('10 submit test -> result computed server-side (2 correct, 1 wrong, 2 skipped = +2 - 1/3 = 1.67 with the default 1/3 negative marking)', async () => {
   await page.getByRole('button', { name: 'Submit' }).click(); await page.getByRole('button', { name: 'Submit now' }).click()
   await page.waitForURL(/\/app\/results\//); await page.getByText('Your score').waitFor()
-  const txt = await page.locator('.hero').innerText(); ok(/1\.75|1\.7/.test(txt), 'score text: ' + txt.replace(/\n/g, ' ')); await shot('05-result')
+  const txt = await page.locator('.hero').innerText(); ok(/1\.67/.test(txt), 'score text: ' + txt.replace(/\n/g, ' ')); await shot('05-result')
 })
 await step('11 duplicate submit is refused by the server; re-opening exam redirects to result', async () => {
   const m = page.url().match(/results\/([0-9a-f-]{36})/)[1]; const tok = await tokenOf()
@@ -120,6 +120,19 @@ await step('11 duplicate submit is refused by the server; re-opening exam redire
 await step('12 solutions tab shows correct answers; save a question', async () => {
   await page.getByRole('tab', { name: 'Solutions' }).click(); await page.getByText('✓ correct').first().waitFor()
   await page.getByRole('button', { name: 'Save' }).first().click(); await page.getByText('Saved', { exact: true }).waitFor()
+})
+await step('11b answer-key page: AI button, honest "not set up" notice, per-question answers, manual correction', async () => {
+  const tok = await tokenOf(); const list = (await api(tok, '/papers/')).body; const pid = (list.results || list)[0].id
+  await page.goto(BASE + '/app/papers/' + pid)
+  await page.getByRole('button', { name: /Generate Answer Key with AI/ }).waitFor()
+  await page.getByText(/not set up on this server/).first().waitFor()
+  await page.getByRole('link', { name: /View & edit answer key/ }).click()
+  await page.getByText(/questions have an answer/).waitFor()
+  ok(await page.locator('.q-card').count() >= 3, 'answer-key page lists questions')
+  await page.getByRole('button', { name: 'Correct answer' }).first().click()
+  await page.getByRole('radio').nth(1).click(); await page.getByRole('button', { name: 'Save answer' }).click()
+  await page.getByText('Answer saved').waitFor(); await shot('05b-answer-key')
+  const w = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth); ok(w, 'no horizontal scroll')
 })
 await step('13 wrong-answer notebook, saved questions, results list, analytics all show REAL data', async () => {
   await page.goto(BASE + '/app/wrong'); await page.getByText('Wrong 1×').waitFor(); ok(await page.locator('.q-card').count() === 1, 'one wrong question')

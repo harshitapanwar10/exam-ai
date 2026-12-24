@@ -46,8 +46,8 @@ class QuestionResult(TimeStampedModel):
     correct_option = models.CharField(max_length=1, blank=True, default="")    # snapshot at scoring time
     outcome = models.CharField(max_length=10, choices=Outcome.choices)
     marks = models.DecimalField(max_digits=6, decimal_places=2)
-    negative_marks = models.DecimalField(max_digits=6, decimal_places=2)
-    marks_awarded = models.DecimalField(max_digits=6, decimal_places=2)
+    negative_marks = models.DecimalField(max_digits=8, decimal_places=6)
+    marks_awarded = models.DecimalField(max_digits=10, decimal_places=6)
     answer_basis = models.CharField(max_length=10, default="none")             # verified | unverified | none
     marked_for_review = models.BooleanField(default=False)
     time_spent_seconds = models.PositiveIntegerField(default=0)

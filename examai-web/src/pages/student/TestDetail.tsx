@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Play, Star, Trash2, Globe, Lock } from 'lucide-react'
 import { api, Page } from '../../lib/api'
 import { Result, Test } from '../../lib/types'
-import { errMsg, fmtDate, pct, statusLabel } from '../../lib/util'
+import { errMsg, fmtDate, pct, statusLabel, fmtMarks } from '../../lib/util'
 import { Alert, Async, Badge, Btn, Confirm, PageHeader, useAsync, useToast } from '../../components/ui'
 import { testKind } from './Tests'
 
@@ -19,7 +19,7 @@ export default function TestDetail() {
     <PageHeader title={t.title} sub={t.description || undefined} actions={<>
       <Btn className="sm" onClick={() => act('bm', () => api(`/tests/${t.id}/bookmark/`, { method: t.is_bookmarked ? 'DELETE' : 'POST' }))} aria-label="Bookmark"><Star size={16} fill={t.is_bookmarked ? '#f59e0b' : 'none'} /></Btn>
       {t.is_owner && <Btn className="sm" variant="danger" onClick={() => setDel(true)} aria-label="Delete test"><Trash2 size={16} /></Btn>}</>} />
-    <div className="grid g4">{[['Questions', t.question_count], ['Duration', `${t.duration_minutes} min`], ['Total marks', t.total_marks], ['Negative marking', `−${Number(t.negative_marks_per_question)} each`]].map(([k, v]) =>
+    <div className="grid g4">{[['Questions', t.question_count], ['Duration', `${t.duration_minutes} min`], ['Total marks', t.total_marks], ['Negative marking', `−${fmtMarks(t.negative_marks_per_question)} each`]].map(([k, v]) =>
       <div key={k as string} className="card"><div className="small muted">{k}</div><b style={{ fontSize: '1.3rem', fontFamily: 'var(--display)' }}>{v}</b></div>)}</div>
     <div className="card stack-sm">
       <div className="pill-row"><Badge kind={testKind(t.publication_status)}>{statusLabel(t.publication_status)}</Badge><Badge kind="gray">{t.visibility === 'public' ? <><Globe size={12} /> Public</> : <><Lock size={12} /> Private</>}</Badge><Badge kind="gray">Answers: {statusLabel(t.answer_release_policy)}</Badge></div>

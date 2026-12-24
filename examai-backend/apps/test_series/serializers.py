@@ -89,7 +89,7 @@ class FromPaperSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=200, required=False)
     duration_minutes = serializers.IntegerField(min_value=1, max_value=600, required=False)
     marks_per_question = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"), required=False)
-    negative_marks_per_question = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0"), required=False)
+    negative_marks_per_question = serializers.DecimalField(max_digits=8, decimal_places=6, min_value=Decimal("0"), required=False)
     language = serializers.ChoiceField(choices=TestSeries.Language.choices, required=False)
     allow_unverified_answers = serializers.BooleanField(required=False)
 
@@ -103,7 +103,7 @@ class GenerateSerializer(serializers.Serializer):
     difficulty = serializers.ChoiceField(choices=["any", "easy", "medium", "hard"], default="any")
     duration_minutes = serializers.IntegerField(min_value=1, max_value=600, required=False)
     marks_per_question = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"), required=False)
-    negative_marks_per_question = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0"), required=False)
+    negative_marks_per_question = serializers.DecimalField(max_digits=8, decimal_places=6, min_value=Decimal("0"), required=False)
     language = serializers.ChoiceField(choices=TestSeries.Language.choices, required=False)
     allow_unverified_answers = serializers.BooleanField(required=False)
 
@@ -111,7 +111,7 @@ class GenerateSerializer(serializers.Serializer):
 class QuestionItemSerializer(serializers.Serializer):
     question = serializers.UUIDField()
     marks = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0.01"), required=False)
-    negative_marks = serializers.DecimalField(max_digits=6, decimal_places=2, min_value=Decimal("0"), required=False)
+    negative_marks = serializers.DecimalField(max_digits=8, decimal_places=6, min_value=Decimal("0"), required=False)
 
     def validate(self, a):
         if a.get("negative_marks") is not None and a["negative_marks"] > a.get("marks", Decimal("1000")):

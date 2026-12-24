@@ -14,6 +14,8 @@ from django.conf import settings
 from apps.core.exceptions import DomainError
 from apps.questions.parsing import FIGURE_WORDS
 
+from . import krutidev
+
 log = logging.getLogger(__name__)
 
 
@@ -29,6 +31,8 @@ class PageData:
     method: str                      # "text" | "ocr"
     confidence: float | None = None  # 0..1, OCR pages only
     image_path: str = ""
+    original_text: str = ""          # the text exactly as stored in the PDF, kept when it had to be converted (Kruti Dev)
+    encoding: str = ""               # "" | "krutidev" (converted to Unicode)
 
     def as_dict(self):
         return asdict(self)
@@ -102,6 +106,38 @@ def _png_bytes(pil_image, max_side=1600) -> bytes:
     return buf.getvalue()
 
 
+def _krutidev_page_text(page, mode: str, plain_text: str):
+    """Unicode text of the page if it uses Kruti Dev 010 (only the Kruti Dev spans are converted); else None."""
+    if mode == "unicode":
+        return None
+    d = page.get_text("dict")
+    lines, found = [], False
+    for block in d.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            parts = []
+            for span in line.get("spans", []):
+                t = span.get("text", "")
+                if krutidev.is_krutidev_font(span.get("font", "")) or (mode == "krutidev" and not re.search(r"[\u0900-\u097F]", t)
+                                                                    and re.search(r"[A-Za-z]", t) and not _looks_english(t)):
+                    t, found = krutidev.krutidev_to_unicode(t), True
+                parts.append(t)
+            lines.append("".join(parts))
+    if found:
+        return "\n".join(lines)
+    if mode in ("auto", "krutidev") and krutidev.looks_like_krutidev(plain_text):
+        return krutidev.krutidev_to_unicode(plain_text)
+    return None
+
+
+_ENGLISH_WORDS = re.compile(r"\b(the|of|and|is|are|which|what|who|following|following|following|in|to|a)\b", re.I)
+
+
+def _looks_english(t: str) -> bool:
+    return len(_ENGLISH_WORDS.findall(t)) >= 2
+
+
 def extract_document(paper, storage, on_progress, warnings: list) -> list[PageData]:
     """Return page texts for the whole paper (all files, in order). on_progress(done, total)."""
     import pymupdf
@@ -128,9 +164,18 @@ def extract_document(paper, storage, on_progress, warnings: list) -> list[PageDa
                     page = doc[index]
                     page_no += 1
                     text = page.get_text("text") or ""
+                    original, encoding = "", ""
+                    kd_text = _krutidev_page_text(page, getattr(paper, "text_encoding", "auto"), text)
+                    if kd_text is not None:
+                        original, text, encoding = text, kd_text, "krutidev"
+                        if krutidev.devanagari_quality(text) < 0.85:
+                            warnings.append(f"Page {page_no}: Kruti Dev conversion looked unreliable, so the page was read with OCR instead.")
+                            text, encoding, original = "", "", ""
                     has_images = bool(page.get_images())
-                    if len(text.strip()) >= settings.PDF_TEXT_MIN_CHARS and text_layer_is_reliable(text):
-                        pd = PageData(page_no, text, "text")
+                    if text and len(text.strip()) >= settings.PDF_TEXT_MIN_CHARS and (encoding or text_layer_is_reliable(text)):
+                        pd = PageData(page_no, text, "text", original_text=original, encoding=encoding)
+                        if encoding and not any(isinstance(w, str) and "Kruti Dev 010 text was converted" in w for w in warnings):
+                            warnings.append("Kruti Dev 010 text was converted to Unicode Hindi (the original text is kept with the paper).")
                     else:                                   # scanned page -> render + OCR
                         pix = page.get_pixmap(dpi=settings.OCR_DPI)
                         img = Image.open(io.BytesIO(pix.tobytes("png")))

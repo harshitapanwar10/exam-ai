@@ -112,6 +112,10 @@ def create_from_paper(user, paper, data):
         raise DomainError("This paper has no complete questions to build a test from.", "no_questions")
     with transaction.atomic():
         fields = {**data, **_exam_fields(data, paper)}
+        marks = Decimal(str(fields.get("marks_per_question") or 1))
+        fields.setdefault("marks_per_question", marks)
+        fields.setdefault("negative_marks_per_question", (marks / 3).quantize(Decimal("0.000001")))   # default: one third of a mark
+        fields.setdefault("language", TestSeries.Language.BOTH)
         fields["kind"] = data.get("kind") or (TestSeries.Kind.PREVIOUS_YEAR if paper.is_previous_year else TestSeries.Kind.CUSTOM)
         test = TestSeries.objects.create(created_by=user, source_paper=paper, **fields)
         _replace_questions(test, [(q, None, None) for q in qs])

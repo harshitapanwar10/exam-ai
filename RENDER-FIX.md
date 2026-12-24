@@ -171,3 +171,26 @@ Tell me the result of each step; I will not call the site "working" before steps
 Complete and covered by 357 automated tests + browser tests locally: registration with OTP, login, token refresh, logout/all devices, password reset, duplicate-number prevention, PDF upload, MCQ extraction (options A–E), timed tests with auto-submit, +/− marking (one-third negative), results, analytics, wrong-answer notebook, saved questions, leaderboards, admin dashboard, user/paper management, activity logs.
 The older note that `ai_services`, `test_series`, `test_attempts`, `results`, `analytics`, `leaderboards`, `moderation` are empty is **out of date** — they are implemented and tested.
 Not proven online yet: real SMS, Supabase file storage, OCR for scanned papers (needs the Docker/Blueprint setup), live AI answer identification (needs an AI provider key), the Android APK.
+
+## F. AI answer key and Kruti Dev (new)
+
+**What it does.** Upload a paper → questions are extracted → (if the box "Generate the answer key automatically with AI" is ticked) the AI answers every question in the background → open the paper, check the key, press **Create test & start**. Nothing has to be typed by hand. The page **My papers → (paper) → View & edit answer key** shows each question with the AI answer, short explanation, confidence, source links and status, and lets you regenerate one/selected/all, retry the missing ones, or correct an answer by hand.
+
+**Honesty rules built in.** The AI may answer "not sure" – those questions are marked *Needs manual check* and are **not scored** in a test. Source links are shown only when the AI provider's own web search really returned them; otherwise the answer is labelled *AI suggestion – unverified*. AI answers can never be labelled "officially verified". Answers you corrected by hand are never overwritten.
+
+**Setup (Render → `exam-ai-ocr` → Environment). The AI key is a secret – paste it only in Render, never in GitHub or the website.**
+| Name | Value | Needed? |
+|---|---|---|
+| `AI_PROVIDER` | `gemini` (default), `anthropic` or `openai` | optional |
+| `AI_API_KEY` | the key from your provider's website | **required for AI** |
+| `AI_MODEL` | a model name from the provider | optional |
+| `AI_WEB_SEARCH` | `true` (default) / `false` | optional |
+| `AI_ANSWER_BATCH_SIZE`, `AI_PAPER_ANSWER_LIMIT_PER_DAY`, `AI_DAILY_LIMIT_STUDENT` | limits | optional |
+
+**Cost.** EXAMAI itself adds no paid service. The AI key belongs to a third-party provider: Google Gemini has had a free tier with usage limits, Anthropic and OpenAI are paid. Check the provider's current pricing page before you start. Without a key, everything else still works and the page says "AI is not set up".
+
+**Kruti Dev 010.** Text that is stored in Kruti Dev (Latin letters that look like Hindi in the old font) is detected when the PDF is read and converted to real Hindi Unicode before the questions are extracted; the original text is kept. Upload form → "Hindi text in the PDF" lets you force *Unicode* or *Kruti Dev 010*. If the converted text looks wrong the app falls back to OCR and shows a note. No font file is bundled and none is needed for the conversion. Limits: the mapping follows the standard Kruti Dev 010 keyboard layout and has been tested on generated text, not on a large set of real papers – check the first papers you upload.
+
+**New defaults for tests:** 1 mark per question, negative marking 1/3 mark (stored exactly as 0.333333), language Bilingual, time chosen by you.
+
+**Deploy.** Render → `exam-ai-ocr` → Manual Deploy → Deploy latest commit (database changes are applied automatically at start-up; no data is deleted). Then redeploy the Static Site (`exam-ai-1`) so the new pages appear. Then add `AI_API_KEY` (and `AI_PROVIDER` if not Gemini) and redeploy `exam-ai-ocr` once more.

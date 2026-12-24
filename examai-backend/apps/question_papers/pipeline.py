@@ -70,6 +70,7 @@ def run_pipeline(paper_id) -> UploadedPaper:
         notifications.notify(paper.uploaded_by, Notification.Type.PAPER_PROCESSED, "Paper ready for review",
                              f"'{paper.title}': {len(result.questions)} questions found, {flagged} need attention.",
                              {"paper_id": str(paper.pk)})
+        _auto_answer_key(paper.pk)
     except ProcessingError as exc:
         _fail(paper, str(exc.detail))
         UploadedPaper.objects.filter(pk=paper.pk).update(warnings=warnings)
@@ -121,3 +122,20 @@ def _store_paper_answers(paper, parsed, created):
         apply_answer(q, option=pq.answer, status=CorrectAnswer.Status.SOURCE_SUPPORTED,
                      source=CorrectAnswer.Source.UPLOADER_KEY, change_type=AnswerHistory.ChangeType.UPLOADER_KEY,
                      user=None, reason="Answer found in the uploaded paper")
+
+
+def _auto_answer_key(paper_id):
+    """Optional step after extraction: start the AI answer-key job. Never breaks or fails the extraction itself."""
+    paper = UploadedPaper.objects.get(pk=paper_id)
+    if not paper.auto_answer_key:
+        return
+    from apps.ai_services import services as ai
+    try:
+        ai.start_answer_job(paper, paper.uploaded_by)
+    except Exception as exc:
+        detail = getattr(exc, "detail", None)
+        msg = str(detail) if detail else exc.__class__.__name__
+        log.warning("paper %s: automatic answer key not started: %s", paper_id, msg)
+        warnings = list(paper.warnings or [])
+        warnings.append(f"Automatic answer key was not started: {msg}")
+        UploadedPaper.objects.filter(pk=paper_id).update(warnings=warnings)

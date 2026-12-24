@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, Flag, Grid3x3, Send, Eraser, WifiOff } from 'lucide-react'
 import { api, ApiError } from '../../lib/api'
 import { Attempt, ExamQuestion } from '../../lib/types'
-import { clock, errMsg } from '../../lib/util'
+import { clock, errMsg, fmtMarks } from '../../lib/util'
 import { Alert, Btn, Loading, Modal, useToast } from '../../components/ui'
 
 type R = { sel: string | null; marked: boolean; spent: number }
@@ -94,7 +94,7 @@ export default function Exam() {
     </header>
     <div className="exam-body">
       <div className="card stack" key={q.test_question}>
-        <div className="row spread"><span className="badge">Q{cur + 1}</span><span className="small muted">+{q.marks} / −{q.negative_marks}</span></div>
+        <div className="row spread"><span className="badge">Q{cur + 1}</span><span className="small muted">+{fmtMarks(q.marks)} / −{fmtMarks(q.negative_marks)}</span></div>
         <div className="qtext">{lang === 'hi' ? (q.text_hi || q.text_en) : lang === 'en' ? (q.text_en || q.text_hi) : <>{q.text_hi}{q.text_hi && q.text_en ? '\n' : ''}{q.text_en}</>}</div>
         <div role="radiogroup" aria-label="Options">{q.options.map(o => <button key={o.label} role="radio" aria-checked={r.sel === o.label} className={`opt ${r.sel === o.label ? 'sel' : ''}`} onClick={() => change(q.test_question, { sel: o.label })}>
           <span className="lab">{o.label}</span><span>{lang === 'hi' ? (o.text_hi || o.text_en) : lang === 'en' ? (o.text_en || o.text_hi) : [o.text_hi, o.text_en].filter(Boolean).join('  /  ')}</span></button>)}</div>

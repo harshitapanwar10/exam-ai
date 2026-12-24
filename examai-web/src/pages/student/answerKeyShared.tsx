@@ -1,0 +1,55 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ListChecks, Sparkles } from 'lucide-react'
+import { api } from '../../lib/api'
+import { AnswerStatus } from '../../lib/types'
+import { errMsg } from '../../lib/util'
+import { Alert, Bar, Btn, useToast } from '../../components/ui'
+
+/** Live answer-key status for one paper. Polls every 2.5 s while an AI job is queued/running. */
+export function useAnswerStatus(paperId: string | undefined, onDone?: () => void) {
+  const [st, setSt] = useState<AnswerStatus | null>(null)
+  const load = useCallback(async () => { if (!paperId) return null; try { const d = await api<AnswerStatus>(`/ai/papers/${paperId}/answer-status/`); setSt(d); return d } catch { return null } }, [paperId])
+  useEffect(() => { load() }, [load])
+  const active = st?.job?.status === 'queued' || st?.job?.status === 'running'
+  useEffect(() => {
+    if (!active) return
+    const t = setInterval(async () => { const d = await load(); if (d && d.job && d.job.status !== 'queued' && d.job.status !== 'running') onDone?.() }, 2500)
+    return () => clearInterval(t)
+  }, [active, load]) // eslint-disable-line
+  return { st, reload: load, active }
+}
+
+export function aiErrorHelp(code: string | undefined, message: string) {
+  if (code === 'ai_not_configured') return 'AI is not switched on for this website yet. The site owner must add an AI key (AI_API_KEY) in Render. Until then you can still enter answers by hand.'
+  if (code === 'ai_paper_quota_exceeded' || code === 'ai_quota_exceeded') return message + ' (daily limit)'
+  return message
+}
+
+/** The "Generate Answer Key with AI" bar: button + progress + honest summary. */
+export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId: string; st: AnswerStatus | null; active: boolean; reload: () => void; showLink?: boolean }) {
+  const toast = useToast(); const [busy, setBusy] = useState(false)
+  const go = async (body: Record<string, unknown> = {}) => {
+    setBusy(true)
+    try { await api(`/ai/papers/${paperId}/generate-answers/`, { body }); toast('AI is generating the answer key…', 'ok'); await reload() }
+    catch (e: any) { toast(aiErrorHelp(e?.code, errMsg(e)), 'err') } finally { setBusy(false) }
+  }
+  if (!st) return null
+  const s = st.summary, job = st.job
+  return <div className="card stack-sm">
+    <div className="row spread"><b><Sparkles size={16} style={{ verticalAlign: '-3px' }} /> Answer key</b>
+      <span className="small muted">{s.with_answer} of {s.total} questions have an answer</span></div>
+    {!st.ai.configured && <Alert kind="warn">AI answer generation is not set up on this server yet (the owner must add <code>AI_API_KEY</code> in Render). You can still type answers by hand and create tests.</Alert>}
+    {active && job && <><Bar value={job.progress_percent} /><div className="small muted">AI is working: {job.processed} of {job.total} questions done. This page updates by itself.</div></>}
+    {!active && job?.status === 'failed' && <Alert kind="err">{job.error || 'Answer generation failed.'}</Alert>}
+    {!active && job?.status === 'completed' && job.failed_batches > 0 && <Alert kind="warn">Some questions could not be processed ({job.error}). Use “Retry missing”.</Alert>}
+    {!active && s.with_answer > 0 && <div className="small muted">
+      {s.ai_suggested > 0 && <>{s.ai_suggested} AI-suggested (not verified) · </>}{s.source_supported > 0 && <>{s.source_supported} backed by sources · </>}
+      {s.verified_or_corrected > 0 && <>{s.verified_or_corrected} verified/corrected · </>}{s.needs_manual + s.no_answer > 0 && <>{s.needs_manual + s.no_answer} need a manual check</>}</div>}
+    <div className="row" style={{ flexWrap: 'wrap' }}>
+      <Btn variant="primary" busy={busy || active} disabled={!st.ai.configured || active} onClick={() => go(s.with_answer > 0 ? { only_missing: true } : {})}><Sparkles size={16} />Generate Answer Key with AI</Btn>
+      {showLink && <Link className="btn" to={`/app/papers/${paperId}/answers`}><ListChecks size={16} />View &amp; edit answer key</Link>}
+    </div>
+    {st.ai.configured && <div className="small muted">{st.ai.internet_research ? `Uses ${st.ai.provider} with internet search; sources are shown only when the search really returned them.` : `Uses ${st.ai.provider} without internet search, so answers are marked “AI suggestion” and are not source-verified.`} Always check answers marked uncertain.</div>}
+  </div>
+}

@@ -20,6 +20,9 @@ class PaperUploadSerializer(serializers.Serializer):
     exam_year = serializers.IntegerField(min_value=1950, max_value=2100, required=False, allow_null=True)
     is_previous_year = serializers.BooleanField(required=False, default=False)
     allow_duplicate = serializers.BooleanField(required=False, default=False)
+    auto_answer_key = serializers.BooleanField(required=False, default=True, help_text="Generate the answer key with AI right after extraction")
+    text_encoding = serializers.ChoiceField(choices=["auto", "unicode", "krutidev"], required=False, default="auto",
+                                            help_text="auto = detect; unicode = normal Hindi/English; krutidev = legacy Kruti Dev 010 text")
 
     def validate(self, attrs):
         subject, exam = attrs.get("subject"), attrs.get("examination")
@@ -36,7 +39,7 @@ class PaperSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = UploadedPaper
-        fields = ["id", "title", "original_filename", "file_format", "file_size", "examination", "subject", "exam_year",
+        fields = ["id", "title", "original_filename", "file_format", "file_size", "examination", "subject", "exam_year", "auto_answer_key", "text_encoding",
                   "is_previous_year", "status", "publication_status", "rejection_reason", "progress_percent",
                   "current_step", "error_message", "warnings", "page_count", "extraction_method", "questions_found",
                   "questions_flagged", "files", "uploaded_by", "uploaded_by_name", "created_at", "processed_at"]

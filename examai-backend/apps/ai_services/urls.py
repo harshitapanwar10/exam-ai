@@ -8,6 +8,8 @@ router.register("jobs", views.JobViewSet, basename="ai-job")
 
 urlpatterns = [
     path("papers/<uuid:paper_id>/generate-answers/", views.GenerateAnswersView.as_view()),
+    path("papers/<uuid:paper_id>/answer-status/", views.PaperAnswerStatusView.as_view()),
+    path("status/", views.AIStatusView.as_view()),
     path("usage/", views.UsageView.as_view()),
     path("ask/", views.AskView.as_view()),
     path("explain-concept/", views.ExplainConceptView.as_view()),

@@ -57,7 +57,7 @@ class TestSeries(TimeStampedModel):
 
     duration_minutes = models.PositiveIntegerField(validators=[MinValueValidator(1)], default=60)
     marks_per_question = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("1"))
-    negative_marks_per_question = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
+    negative_marks_per_question = models.DecimalField(max_digits=8, decimal_places=6, default=Decimal("0"))   # 6 places so 1/3 = 0.333333 is exact enough
     allow_unverified_answers = models.BooleanField(
         default=True, help_text="Grade with AI-suggested answers too. Results then show answers are unverified.")
 
@@ -100,7 +100,7 @@ class TestQuestion(TimeStampedModel):
     question = models.ForeignKey("questions.Question", on_delete=models.PROTECT, related_name="test_usages")
     position = models.PositiveIntegerField()
     marks = models.DecimalField(max_digits=6, decimal_places=2)
-    negative_marks = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
+    negative_marks = models.DecimalField(max_digits=8, decimal_places=6, default=Decimal("0"))
 
     class Meta:
         ordering = ["position"]

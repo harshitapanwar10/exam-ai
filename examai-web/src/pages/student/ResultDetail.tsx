@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveCo
 import { BookmarkPlus, Clock, Trophy } from 'lucide-react'
 import { api } from '../../lib/api'
 import { ResultDetail as RD, Solution } from '../../lib/types'
-import { errMsg, fmtDate, fmtDuration, pct, pick } from '../../lib/util'
+import { errMsg, fmtDate, fmtDuration, pct, pick, fmtMarks } from '../../lib/util'
 import { Alert, Async, Badge, PageHeader, Stat, Tabs, useAsync, useToast } from '../../components/ui'
 import { Target, CheckCircle2, XCircle, MinusCircle } from 'lucide-react'
 
@@ -35,7 +35,7 @@ export default function ResultDetail() {
           <div className="chart-box"><ResponsiveContainer><BarChart data={r.subject_breakdown}><CartesianGrid strokeDasharray="3 3" stroke="#e0f2fe" /><XAxis dataKey="subject" tick={{ fontSize: 11 }} /><YAxis allowDecimals={false} /><Tooltip /><Legend />
             <Bar dataKey="correct" stackId="a" fill={COLORS.correct} name="Correct" /><Bar dataKey="incorrect" stackId="a" fill={COLORS.incorrect} name="Incorrect" /><Bar dataKey="unanswered" stackId="a" fill={COLORS.unanswered} name="Unanswered" /></BarChart></ResponsiveContainer></div>}</div></div>}
       {tab === 'solutions' && (!r.answers_released ? <Alert kind="info">The answers for this test have not been released yet.</Alert> : <Async state={sol}>{d => !d ? null : <div className="stack-sm">{d.solutions.map(s => <div key={s.position} className="q-card">
-        <div className="row spread"><b>Q{s.position}</b><div className="pill-row"><Badge kind={s.outcome === 'correct' ? 'ok' : s.outcome === 'incorrect' ? 'bad' : 'gray'}>{s.outcome}</Badge><span className="small mono">{Number(s.marks_awarded) > 0 ? '+' : ''}{s.marks_awarded}</span>
+        <div className="row spread"><b>Q{s.position}</b><div className="pill-row"><Badge kind={s.outcome === 'correct' ? 'ok' : s.outcome === 'incorrect' ? 'bad' : 'gray'}>{s.outcome}</Badge><span className="small mono">{Number(s.marks_awarded) > 0 ? '+' : ''}{fmtMarks(s.marks_awarded)}</span>
           {s.answer_basis === 'unverified' && <Badge kind="warn">AI answer – unverified</Badge>}</div></div>
         <div className="qtext" style={{ fontSize: '1rem', margin: '.4rem 0' }}>{pick(s)}</div>
         {s.options.map(o => <div key={o.label} className={`opt ${o.label === s.correct_option ? 'right' : o.label === s.selected_option ? 'wrong' : ''}`} style={{ cursor: 'default', minHeight: 0, padding: '.5rem .8rem' }}>

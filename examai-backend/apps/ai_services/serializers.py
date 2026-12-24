@@ -17,7 +17,7 @@ class AIJobSerializer(serializers.ModelSerializer):
     class Meta:
         model = AIJob
         fields = ["id", "paper", "status", "force", "total", "processed", "source_supported", "ai_suggested", "needs_manual",
-                  "skipped", "failed_batches", "provider", "model", "error", "progress_percent", "started_at", "finished_at",
+                  "skipped", "failed_batches", "only_missing", "question_ids", "provider", "model", "error", "progress_percent", "started_at", "finished_at",
                   "created_at"]
         read_only_fields = fields
 
@@ -27,6 +27,9 @@ class AIJobSerializer(serializers.ModelSerializer):
 
 class GenerateAnswersSerializer(serializers.Serializer):
     force = serializers.BooleanField(default=False)
+    question_ids = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=300,
+                                         help_text="Only these questions (regenerate / selected). Empty = the whole paper.")
+    only_missing = serializers.BooleanField(default=False, help_text="Retry: only questions that still have no usable answer")
 
 
 class AskSerializer(serializers.Serializer):

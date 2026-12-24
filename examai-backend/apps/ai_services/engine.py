@@ -183,8 +183,14 @@ def run_job(job_id) -> AIJob:
     qs = list(paper.questions.filter(is_duplicate=False).prefetch_related("options").select_related("answer", "examination")
               .order_by("question_number"))
     todo, skipped = [], 0
+    picked = set(job.question_ids or [])
     for q in qs:
-        if len(q.options.all()) < 2:
+        if picked and str(q.pk) not in picked:
+            continue
+        a = getattr(q, "answer", None)
+        if job.only_missing and a is not None and a.correct_option:
+            skipped += 1
+        elif len(q.options.all()) < 2:
             skipped += 1
         elif is_protected(q, job.force):
             skipped += 1

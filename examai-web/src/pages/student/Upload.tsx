@@ -12,7 +12,7 @@ const OK = ['application/pdf', 'image/jpeg', 'image/png']
 export default function Upload() {
   const nav = useNavigate(); const input = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<File[]>([]); const [title, setTitle] = useState(''); const [exam, setExam] = useState(''); const [subject, setSubject] = useState('')
-  const [year, setYear] = useState(''); const [prev, setPrev] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [drag, setDrag] = useState(false)
+  const [auto, setAuto] = useState(true); const [enc, setEnc] = useState('auto'); const [year, setYear] = useState(''); const [prev, setPrev] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [drag, setDrag] = useState(false)
   const exams = useAsync(() => api<Page<Examination>>('/examinations/', { query: { page_size: 100 } }))
   const subjects = useAsync(() => exam ? api<Page<Subject>>('/subjects/', { query: { examination: exam, page_size: 100 } }) : Promise.resolve(null), [exam])
 
@@ -31,7 +31,7 @@ export default function Upload() {
     e.preventDefault(); if (!files.length) return setErr('Choose at least one file.')
     setBusy(true); setErr('')
     const fd = new FormData(); files.forEach(f => fd.append('files', f)); fd.append('title', title.trim())
-    if (exam) fd.append('examination', exam); if (subject) fd.append('subject', subject); if (year) fd.append('exam_year', year); fd.append('is_previous_year', String(prev))
+    if (exam) fd.append('examination', exam); if (subject) fd.append('subject', subject); if (year) fd.append('exam_year', year); fd.append('is_previous_year', String(prev)); fd.append('auto_answer_key', String(auto)); fd.append('text_encoding', enc)
     try { const p = await api<Paper>('/papers/', { form: fd }); nav(`/app/papers/${p.id}`) }
     catch (x) {
       if (x instanceof ApiError && x.code === 'duplicate_paper') { setErr(x.message + ' Upload again with a different title if this is intentional.') } else setErr(errMsg(x) + (x instanceof ApiError && x.status === 400 ? ' ' + Object.values(x.fieldErrors()).join(' ') : ''))
@@ -53,6 +53,9 @@ export default function Upload() {
         <label className="field"><span>Subject</span><select className="input" value={subject} onChange={e => setSubject(e.target.value)} disabled={!exam}><option value="">Not specified</option>{subjects.data?.results.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         <Field label="Exam year" type="number" min={1950} max={2100} value={year} onChange={e => setYear(e.target.value)} />
         <label className="row" style={{ alignSelf: 'end', minHeight: 44 }}><input type="checkbox" checked={prev} onChange={e => setPrev(e.target.checked)} /> This is a previous-year paper</label></div>
+      <label className="field"><span>Hindi text in the PDF</span><select className="input" value={enc} onChange={e => setEnc(e.target.value)}>
+        <option value="auto">Detect automatically (recommended)</option><option value="unicode">Normal Hindi / English (Unicode)</option><option value="krutidev">Kruti Dev 010 (old Hindi font)</option></select></label>
+      <label className="row" style={{ minHeight: 44 }}><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> Generate the answer key automatically with AI after extraction</label>
       {err && <Alert kind="err">{err}</Alert>}
       <Btn variant="primary" busy={busy} type="submit" className="block">Upload and extract questions</Btn>
       <p className="small muted" style={{ margin: 0 }}>Your files are private. Extraction runs in the background; you can start a test as soon as it finishes.</p>

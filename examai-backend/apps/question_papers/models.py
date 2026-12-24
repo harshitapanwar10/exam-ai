@@ -48,6 +48,8 @@ class UploadedPaper(TimeStampedModel):
     questions_found = models.PositiveIntegerField(default=0)
     questions_flagged = models.PositiveIntegerField(default=0)
     task_id = models.CharField(max_length=64, blank=True)
+    auto_answer_key = models.BooleanField(default=False, help_text="Start AI answer generation right after extraction")
+    text_encoding = models.CharField(max_length=10, default="auto", help_text="auto | unicode | krutidev - how Hindi text in the PDF is encoded")
     processed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

@@ -9,3 +9,10 @@ export const pick = (o: { text_en?: string; text_hi?: string }, lang: 'en' | 'hi
   lang === 'hi' ? (o.text_hi || o.text_en || '') : lang === 'en' ? (o.text_en || o.text_hi || '') : [o.text_hi, o.text_en].filter(Boolean).join('  /  ')
 export const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong')
 export const statusLabel = (s: string) => s.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase())
+
+/** Marks for display: 0.333333 -> "1/3", 1.000000 -> "1", 0.25 -> "0.25". */
+export const fmtMarks = (v: string | number | null | undefined) => {
+  const n = Number(v); if (!isFinite(n)) return String(v ?? '')
+  if (Math.abs(Math.abs(n) - 1 / 3) < 1e-4) return (n < 0 ? '−' : '') + '1/3'
+  return String(Number(n.toFixed(2)))
+}

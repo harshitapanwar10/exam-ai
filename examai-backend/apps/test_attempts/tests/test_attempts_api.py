@@ -266,3 +266,25 @@ def test_attempt_listing_and_filters(auth, student):
 
 def test_requires_auth(client):
     assert client.get(A).status_code == 401 and client.post(A + "start/", {}, format="json").status_code == 401
+
+
+def test_default_negative_marking_is_exactly_one_third_of_a_mark(auth, student):
+    """Test created from a paper WITHOUT choosing negative marks: +1 each, -1/3 each, bilingual. 3 wrong = -1.00 exactly."""
+    from apps.test_series import services as ts
+    from apps.test_series.tests.conftest import make_paper
+    from django.utils import timezone
+    paper = make_paper(student, 6, answers=("A", "A", "A", "A", "A", "A"), answer_status="ai_suggested")
+    test = ts.create_from_paper(student, paper, {"title": "Defaults", "duration_minutes": 30})
+    test.publication_status, test.published_at = "published", timezone.now(); test.save()
+    assert test.marks_per_question == 1 and test.negative_marks_per_question == Decimal("0.333333") and test.language == "both"
+    assert test.allow_unverified_answers is True                       # AI-suggested answers are enough to take the test
+    c = auth(student)
+    a = start(c, test).data["id"]
+    ids = tq_ids(test)
+    answer(c, a, {ids[0]: "A", ids[1]: "A", ids[2]: "B", ids[3]: "B", ids[4]: "B"})            # 2 right, 3 wrong, 1 skipped
+    res = c.post(f"{A}{a}/submit/", {}, format="json").data["result"]
+    assert (res["correct_count"], res["incorrect_count"], res["unanswered_count"]) == (2, 3, 1)
+    assert Decimal(res["score"]) == Decimal("1.00")                     # 2 - 3 * (1/3) = 1.00 (not 1.01 from rounding 1/3 to 0.33)
+    from apps.results.models import QuestionResult
+    wrong = QuestionResult.objects.filter(result__attempt_id=a, outcome="incorrect")
+    assert wrong.count() == 3 and all(q.negative_marks == Decimal("0.333333") and q.marks_awarded == Decimal("-0.333333") for q in wrong)

@@ -37,8 +37,25 @@ class GenerateAnswersView(_AI):
         s = GenerateAnswersSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         paper = get_object_or_404(papers_visible_to(request.user), pk=paper_id)
-        job = services.start_answer_job(paper, request.user, force=s.validated_data["force"])
+        d = s.validated_data
+        job = services.start_answer_job(paper, request.user, force=d["force"], question_ids=d.get("question_ids"), only_missing=d["only_missing"])
         return Response(AIJobSerializer(job).data, status=202)
+
+
+class AIStatusView(APIView):
+    @extend_schema(responses=OpenApiTypes.OBJECT, tags=["ai"])
+    def get(self, request):
+        return Response(services.ai_status())
+
+
+class PaperAnswerStatusView(APIView):
+    """Progress + counts for one paper's answer key (polled by the answer-key page)."""
+    @extend_schema(responses=OpenApiTypes.OBJECT, tags=["ai"])
+    def get(self, request, paper_id):
+        paper = get_object_or_404(papers_visible_to(request.user), pk=paper_id)
+        job = paper.ai_jobs.order_by("-created_at").first()
+        return Response({"ai": services.ai_status(), "summary": services.paper_answer_summary(paper),
+                         "job": AIJobSerializer(job).data if job else None})
 
 
 class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
