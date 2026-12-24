@@ -22,3 +22,7 @@ set VITE_API_URL= && npm run build
 # 3. run (Django on 127.0.0.1:8000, throw-away database)
 set NATIVE_DIST=<scratch copy>\dist && set NATIVE_API=https://api.mysite.in && set BAD_DIST=<this project>\dist && node e2e\native.mjs
 ```
+
+## Scanned-paper OCR in the browser (phone-size window)
+Generate a scanned Hindi and English PDF (`make_scanned_pdf` in `examai-backend/apps/question_papers/tests/factories.py`), run the backend with `PROCESS_IN_BACKGROUND_THREAD=true`, then:
+`SCAN_HI=hi.pdf SCAN_EN=en.pdf BASE=http://127.0.0.1:4173 node e2e/ocr.mjs`
