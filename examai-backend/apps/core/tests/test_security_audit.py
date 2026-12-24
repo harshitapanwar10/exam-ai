@@ -260,3 +260,12 @@ def test_background_jobs_run_inline_when_there_is_no_redis_and_respect_explicit_
     assert _eager(REDIS_URL="redis://r:6379/0") == "False"                        # a real queue is configured
     assert _eager(REDIS_URL="redis://r:6379/0", CELERY_EAGER="True") == "True"
     assert _eager(CELERY_EAGER="False") == "False"
+
+
+def test_docker_entrypoint_stops_with_one_plain_message_when_settings_are_missing():
+    r = subprocess.run(["sh", "docker/entrypoint.sh", "web"], cwd=BASE, capture_output=True, text=True, timeout=120,
+                       env={"PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"], "RENDER_EXTERNAL_HOSTNAME": "exam-ai-ocr.onrender.com"})
+    assert r.returncode != 0
+    assert "DJANGO_SECRET_KEY" in r.stderr and "CORS_ALLOWED_ORIGINS" in r.stderr and "DATABASE_URL" in r.stderr
+    assert "Traceback" not in r.stderr and "DJANGO_ALLOWED_HOSTS" not in r.stderr      # the Render host name is trusted automatically
+    assert "Copy them from your old working service" in r.stderr

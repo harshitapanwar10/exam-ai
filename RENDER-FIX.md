@@ -14,6 +14,35 @@ I cannot see your Render or Supabase dashboards, so I could not read the real da
 | 7 | Plain Python on Render has no Tesseract OCR and no background worker. | Text PDFs can work with the stop-gap `CELERY_EAGER=True`; scanned papers/OCR need the Docker setup in `render.yaml` (do this after login works). |
 Your database URL **format** itself (`postgres.<project-ref>` user, `aws-1-eu-west-2.pooler.supabase.com`, port 5432) matches what Supabase shows, and the code decodes `%40` correctly (tested with passwords containing `@ : / # [ ]`). `DB_USE_POOLER` is meant for the port-6543 pooler; with port 5432 you can leave it unset/False.
 
+## Copy the settings from the old service to `exam-ai-ocr`
+A new Render service starts with **empty** settings. That is why it stopped with "missing DJANGO_SECRET_KEY / CORS_ALLOWED_ORIGINS / DATABASE_URL": the program is working correctly, it is only waiting for you to copy them. (I cannot read your Render dashboard, so you copy the values; never paste them into chat.)
+
+Open the **old** service `exam-ai` → **Environment**, and the **new** service `exam-ai-ocr` → **Environment** in another browser tab. Add these to the new one (use the same value as the old one unless it says otherwise):
+
+| Variable | Copy from the old service? | Needed to start? |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | **Yes, copy the same value** (keeps existing logins working) | **Yes** |
+| `DATABASE_URL` | **Yes, copy the same value** (same Supabase database = your users and papers stay) | **Yes** |
+| `CORS_ALLOWED_ORIGINS` | **Yes, copy** (your website address `https://exam-ai-1-3sg5.onrender.com`) | **Yes** |
+| `OTP_PROVIDER` | Yes: `demo` (free demo codes, no SMS) | for registration |
+| `SUPABASE_URL` | Yes | for uploads |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | for uploads |
+| `SUPABASE_STORAGE_BUCKET` | Yes (`question-papers`) | no |
+| `BOOTSTRAP_ADMIN_USERNAME`, `BOOTSTRAP_ADMIN_PASSWORD` | Only if you still have them; skip otherwise (admin already exists) | no |
+
+Do **not** copy: `DJANGO_ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` (the new service trusts its own Render address automatically; a copied old address is harmless but unnecessary), `REDIS_URL`, `CELERY_EAGER`, `DB_USE_POOLER`, `DB_SSL_REQUIRE`, `PORT`, `DJANGO_SETTINGS_MODULE` (the Docker image already uses production settings).
+
+Then: **Save** → **Manual Deploy → Deploy latest commit**. If something is still missing, the logs now show one short plain list of exactly what to add (no long error trace).
+
+Also set, on the new service → Settings → **Health Check Path:** `/api/v1/health/`
+
+**Test URL:** `https://<your-new-service>.onrender.com/api/v1/health/` (the address is at the top of the service page, ending `.onrender.com`). You want:
+`"status":"ok"`, `"database":"ok"`, `"migrations":"ok"`, and under `optional_services` → `"ocr":"ready"` and `"sms_otp":"demo_mode_no_sms"`.
+
+Both services use the **same Supabase database**, so nothing is lost, and the migrations are safe to run twice. Do not run both services against the database for long; once the new one works, suspend the old one.
+
+Remaining steps after the health page is `ok`: website service → `VITE_API_URL` = the new address (no `/` at the end) → **Clear build cache & deploy**; then register, log in, and upload a scanned Hindi PDF.
+
 ## How this guide works
 Do **one step**, then tell me the result before the next one. Secrets (passwords, keys) go **only** into Render's Environment page — never into chat or GitHub.
 

@@ -3,6 +3,29 @@
 # worker : Celery worker with the beat scheduler embedded (one instance only) - OCR/AI jobs and auto-submit of expired tests
 set -e
 export DJANGO_SETTINGS_MODULE="${DJANGO_SETTINGS_MODULE:-config.settings.prod}"   # manage.py defaults to dev; this service is always production
+
+# Preflight: if required settings are missing, print ONE plain list (no long error trace) and stop.
+case "$1" in
+  web|worker)
+    python - <<'PYEOF' || exit 1
+import sys
+try:
+    import django
+    django.setup()
+except Exception as exc:
+    from django.core.exceptions import ImproperlyConfigured
+    if isinstance(exc, ImproperlyConfigured):
+        print("=" * 70, file=sys.stderr)
+        print(str(exc), file=sys.stderr)
+        print("Add the missing values in Render > this service > Environment, Save, then redeploy.", file=sys.stderr)
+        print("(Values are never printed here. Copy them from your old working service.)", file=sys.stderr)
+        print("=" * 70, file=sys.stderr)
+        sys.exit(1)
+    raise
+PYEOF
+    ;;
+esac
+
 case "$1" in
   web)
     python manage.py migrate --noinput
