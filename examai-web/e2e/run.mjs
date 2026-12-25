@@ -128,6 +128,7 @@ await step('11b answer-key page: AI button, honest "not set up" notice, per-ques
   await page.getByText(/not set up on this server/).first().waitFor()
   await page.getByRole('link', { name: /View & edit answer key/ }).click()
   await page.getByText(/questions have an answer/).waitFor()
+  await page.locator('.q-card').nth(2).waitFor()
   ok(await page.locator('.q-card').count() >= 3, 'answer-key page lists questions')
   await page.getByRole('button', { name: 'Correct answer' }).first().click()
   await page.getByRole('radio').nth(1).click(); await page.getByRole('button', { name: 'Save answer' }).click()
