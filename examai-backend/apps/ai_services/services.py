@@ -72,3 +72,23 @@ def paper_answer_summary(paper) -> dict:
             else:
                 out["verified_or_corrected"] += 1
     return out
+
+
+def test_connection() -> dict:
+    """Admin 'Test AI connection': never returns the key. Gemini's check does not use the answer quota."""
+    try:
+        p = providers.get_provider()
+    except providers.AIConfigurationError as e:
+        return {"ok": False, "code": "ai_not_configured", "message": str(e)}
+    try:
+        info = p.check()
+    except providers.AIKeyError as e:
+        return {"ok": False, "code": "ai_key_invalid", "provider": p.name, "model": p.model, "message": str(e)}
+    except providers.AIModelError as e:
+        return {"ok": False, "code": "ai_model_invalid", "provider": p.name, "model": p.model, "message": str(e)}
+    except providers.AIRateLimitError as e:
+        return {"ok": False, "code": "ai_rate_limited", "provider": p.name, "model": p.model, "message": str(e)}
+    except providers.AIError as e:
+        return {"ok": False, "code": "ai_unavailable", "provider": p.name, "model": p.model, "message": str(e)}
+    return {"ok": True, "provider": p.name, "model": info["model"], "latency_ms": info["latency_ms"],
+            "message": "The AI key works and the model is available."}

@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.exceptions import Forbidden
+from apps.core.permissions import IsFullAdmin
 from apps.core.throttles import AIRateThrottle
 from apps.question_papers.models import UploadedPaper
 from apps.question_papers.services import papers_visible_to
@@ -46,6 +47,16 @@ class AIStatusView(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT, tags=["ai"])
     def get(self, request):
         return Response(services.ai_status())
+
+
+class TestConnectionView(APIView):
+    """Administrators only: checks the AI key and model without exposing the key."""
+    permission_classes = [IsFullAdmin]
+    throttle_classes = [AIRateThrottle]
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT, tags=["ai"])
+    def post(self, request):
+        return Response(services.test_connection())
 
 
 class PaperAnswerStatusView(APIView):

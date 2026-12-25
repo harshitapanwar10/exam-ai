@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ListChecks, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
+import { useAuth } from '../../lib/auth'
 import { AnswerStatus } from '../../lib/types'
 import { errMsg } from '../../lib/util'
 import { Alert, Bar, Btn, useToast } from '../../components/ui'
@@ -28,7 +29,9 @@ export function aiErrorHelp(code: string | undefined, message: string) {
 
 /** The "Generate Answer Key with AI" bar: button + progress + honest summary. */
 export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId: string; st: AnswerStatus | null; active: boolean; reload: () => void; showLink?: boolean }) {
-  const toast = useToast(); const [busy, setBusy] = useState(false)
+  const toast = useToast(); const { user } = useAuth(); const [busy, setBusy] = useState(false); const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
+  const isAdmin = user?.role === 'administrator' || user?.role === 'superuser'
+  const check = async () => { setBusy(true); setTest(null); try { setTest(await api<{ ok: boolean; message: string }>('/ai/test-connection/', { method: 'POST' })) } catch (e) { setTest({ ok: false, message: errMsg(e) }) } finally { setBusy(false) } }
   const go = async (body: Record<string, unknown> = {}) => {
     setBusy(true)
     try { await api(`/ai/papers/${paperId}/generate-answers/`, { body }); toast('AI is generating the answer key…', 'ok'); await reload() }
@@ -42,14 +45,16 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
     {!st.ai.configured && <Alert kind="warn">AI answer generation is not set up on this server yet (the owner must add <code>AI_API_KEY</code> in Render). You can still type answers by hand and create tests.</Alert>}
     {active && job && <><Bar value={job.progress_percent} /><div className="small muted">AI is working: {job.processed} of {job.total} questions done. This page updates by itself.</div></>}
     {!active && job?.status === 'failed' && <Alert kind="err">{job.error || 'Answer generation failed.'}</Alert>}
-    {!active && job?.status === 'completed' && job.failed_batches > 0 && <Alert kind="warn">Some questions could not be processed ({job.error}). Use “Retry missing”.</Alert>}
+    {!active && job?.status === 'completed' && job.error && <Alert kind="warn">{job.error}{job.failed_batches > 0 && ' Press “Retry missing / failed” to finish the rest.'}</Alert>}
     {!active && s.with_answer > 0 && <div className="small muted">
       {s.ai_suggested > 0 && <>{s.ai_suggested} AI-suggested (not verified) · </>}{s.source_supported > 0 && <>{s.source_supported} backed by sources · </>}
       {s.verified_or_corrected > 0 && <>{s.verified_or_corrected} verified/corrected · </>}{s.needs_manual + s.no_answer > 0 && <>{s.needs_manual + s.no_answer} need a manual check</>}</div>}
     <div className="row" style={{ flexWrap: 'wrap' }}>
       <Btn variant="primary" busy={busy || active} disabled={!st.ai.configured || active} onClick={() => go(s.with_answer > 0 ? { only_missing: true } : {})}><Sparkles size={16} />Generate Answer Key with AI</Btn>
+      {isAdmin && <Btn busy={busy} onClick={check}>Test AI connection</Btn>}
       {showLink && <Link className="btn" to={`/app/papers/${paperId}/answers`}><ListChecks size={16} />View &amp; edit answer key</Link>}
     </div>
+    {test && <Alert kind={test.ok ? 'ok' : 'err'}>{test.message}</Alert>}
     {st.ai.configured && <div className="small muted">{st.ai.internet_research ? `Uses ${st.ai.provider} with internet search; sources are shown only when the search really returned them.` : `Uses ${st.ai.provider} without internet search, so answers are marked “AI suggestion” and are not source-verified.`} Always check answers marked uncertain.</div>}
   </div>
 }

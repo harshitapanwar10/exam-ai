@@ -95,7 +95,7 @@ def test_http_errors_retry_once_then_fail(monkeypatch):
     calls = patch_post(monkeypatch, Resp(503, text="busy"), Resp(200, {"choices": [{"message": {"content": "{}"}}]}))
     assert p.OpenAICompatibleProvider("k").generate("s", "u").text == "{}" and len(calls) == 2
     patch_post(monkeypatch, Resp(401, text="bad key"))
-    with pytest.raises(p.AIProviderError, match="401"):
+    with pytest.raises(p.AIProviderError, match="API key"):
         p.OpenAICompatibleProvider("k").generate("s", "u")                                          # 401 is not retried
     patch_post(monkeypatch, requests.ConnectionError("x"), requests.Timeout("y"))
     with pytest.raises(p.AIProviderError, match="Could not reach"):

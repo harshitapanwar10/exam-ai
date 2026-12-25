@@ -216,9 +216,9 @@ OCR_DPI = env_int("OCR_DPI", 200)
 PDF_TEXT_MIN_CHARS = env_int("PDF_TEXT_MIN_CHARS", 40)      # below this a PDF page is treated as scanned
 
 # ---------------------------------------------------------------- AI (provider is swappable)
-AI_PROVIDER = env("AI_PROVIDER", "gemini")                 # gemini | anthropic | openai
-AI_MODEL = env("AI_MODEL", "")
-AI_API_KEY = env("AI_API_KEY", "")
+AI_PROVIDER = (env("AI_PROVIDER", "gemini") or "gemini").strip().strip("'\"").lower() or "gemini"                 # gemini | anthropic | openai
+AI_MODEL = (env("AI_MODEL", "") or "").strip().strip("'\"").removeprefix("models/")   # tolerate copy-paste of "models/xyz"
+AI_API_KEY = "".join((env("AI_API_KEY", "") or "").split()).strip("'\"")   # pasted keys often carry spaces/newlines/quotes
 AI_BASE_URL = env("AI_BASE_URL", "")                         # openai-compatible endpoints
 AI_WEB_SEARCH = env_bool("AI_WEB_SEARCH", True)             # grounding/search gives real source URLs
 AI_TIMEOUT_SECONDS = env_int("AI_TIMEOUT_SECONDS", 90)
@@ -228,7 +228,7 @@ AI_DAILY_LIMITS = {                                        # per user, per featu
     "administrator": env_int("AI_DAILY_LIMIT_ADMIN", 1000),
     "superuser": env_int("AI_DAILY_LIMIT_ADMIN", 1000),
 }
-AI_PAPER_ANSWER_LIMIT_PER_DAY = env_int("AI_PAPER_ANSWER_LIMIT_PER_DAY", 5)   # whole-paper answer jobs
+AI_PAPER_ANSWER_LIMIT_PER_DAY = env_int("AI_PAPER_ANSWER_LIMIT_PER_DAY", 30)   # answer jobs per user per 24h (every click counts); the provider's own free quota is the real cap
 AI_ANSWER_BATCH_SIZE = env_int("AI_ANSWER_BATCH_SIZE", 5)
 OFFICIAL_ANSWER_DOMAINS = ["rpsc.rajasthan.gov.in", "rssb.rajasthan.gov.in", "rajasthan.gov.in", "ncert.nic.in"]
 

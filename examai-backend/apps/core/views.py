@@ -65,6 +65,7 @@ class HealthView(APIView):
         services = {
             "ocr": _ocr_status(),   # optional features: shown for the site owner, never makes the site "degraded"; no secrets
             "sms_otp": "demo_mode_no_sms" if settings.OTP_PROVIDER == "demo" else "configured" if (settings.OTP_PROVIDER == "msg91" and settings.MSG91_AUTH_KEY and settings.MSG91_TEMPLATE_ID) else "not_configured",
+            "ai_answers": "configured" if settings.AI_API_KEY else "not_configured_add_AI_API_KEY",
             "file_storage": "configured" if (settings.STORAGE_BACKEND != "supabase" or (settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY)) else "not_configured",
         }
         return Response({"status": "ok" if ok else "degraded", "checks": checks, "optional_services": services, **extra, "debug": settings.DEBUG and False},

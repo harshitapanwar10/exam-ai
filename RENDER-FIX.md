@@ -194,3 +194,22 @@ Not proven online yet: real SMS, Supabase file storage, OCR for scanned papers (
 **New defaults for tests:** 1 mark per question, negative marking 1/3 mark (stored exactly as 0.333333), language Bilingual, time chosen by you.
 
 **Deploy.** Render → `exam-ai-ocr` → Manual Deploy → Deploy latest commit (database changes are applied automatically at start-up; no data is deleted). Then redeploy the Static Site (`exam-ai-1`) so the new pages appear. Then add `AI_API_KEY` (and `AI_PROVIDER` if not Gemini) and redeploy `exam-ai-ocr` once more.
+
+## G. Turn on the AI answer key with Google Gemini (step by step)
+
+**Why the page says "AI answer generation is not set up":** the website asks the server, and the server has no `AI_API_KEY` yet. The code is ready; only the key is missing. (You can check any time: open `https://exam-ai-ocr.onrender.com/api/v1/health/` and look for `"ai_answers": "configured"`.)
+
+**Step 1 – get a free Gemini key.** Open Google AI Studio (aistudio.google.com), sign in with a Google account, choose **Get API key → Create API key**. Copy it. Treat it like a password: never post it in chat, GitHub or the website.
+
+**Step 2 – add it in Render.** Render dashboard → service **exam-ai-ocr** → **Environment** → **Add Environment Variable**:
+| Key | Value |
+|---|---|
+| `AI_API_KEY` | the key you copied (paste only the key: no quotes; stray spaces are removed automatically) |
+| `AI_PROVIDER` | `gemini` (this is already the default; adding it is optional) |
+Click **Save Changes**. Render restarts the service by itself (or use **Manual Deploy → Deploy latest commit** after the new code is pushed).
+
+**Step 3 – test.** Log in as the Super Admin → open any paper → **View & edit answer key** → **Test AI connection**. It tells you in plain words whether the key and model are fine. (This check does not use up your daily answer quota.)
+
+**Free-tier limits (Google changes them – check aistudio.google.com/rate-limit for your real numbers).** The free tier has small per-minute and per-day request limits, per Google project (not per key), and a daily reset at midnight US Pacific time. Newer/stronger models can have very low free limits (reports: about 20 requests a day for "Flash" models, more for "Flash-Lite"). EXAMAI sends 5 questions per request (`AI_ANSWER_BATCH_SIZE`), so a 100-question paper needs about 20 requests. If you hit the limit the job stops, keeps the answers already made, and says so; press **Retry missing / failed** later. Free-tier prompts may be used by Google to improve its products, so do not send private material. Google Search grounding (the source links) may not be included in the free tier; the app then falls back to normal answers labelled **AI suggestion – unverified**, without any links. If a model name is rejected, set `AI_MODEL` to one shown in AI Studio (for example a "flash-lite" model) or remove `AI_MODEL`.
+
+**Which service to redeploy:** only **exam-ai-ocr** (the backend). The website (Static Site) needs a redeploy only because of the new buttons in this update.

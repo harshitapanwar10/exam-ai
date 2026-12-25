@@ -206,10 +206,15 @@ def run_job(job_id) -> AIJob:
         try:
             data, result = call_json(feature="paper_answers", system=SYSTEM_PROMPT, prompt=build_prompt(batch),
                                      user=job.requested_by, search=settings.AI_WEB_SEARCH and provider.supports_sources,
-                                     paper=paper, job=job)
+                                     paper=paper, job=job, provider=provider)
             cleaned = validate_answers(data, batch)
-        except providers.AIConfigurationError as e:
+        except (providers.AIConfigurationError, providers.AIKeyError, providers.AIModelError) as e:
             return _finish(job, AIJob.Status.FAILED, str(e))
+        except providers.AIRateLimitError as e:          # the next batches would hit the same limit: stop, keep what is done
+            job.failed_batches += 1
+            last_error = str(e)
+            job.save(update_fields=["failed_batches", "updated_at"])
+            break
         except (providers.AIProviderError, providers.AIInvalidResponse) as e:
             job.failed_batches += 1
             last_error = str(e)
@@ -224,7 +229,11 @@ def run_job(job_id) -> AIJob:
         job.save()
     if todo and job.processed == 0:
         return _finish(job, AIJob.Status.FAILED, last_error or "No batch could be processed.")
-    return _finish(job, AIJob.Status.COMPLETED, last_error if job.failed_batches else "")
+    note = last_error if job.failed_batches else ""
+    if provider.search_disabled and settings.AI_WEB_SEARCH:
+        note = (note + " " if note else "") + ("Internet search was not available with this AI key/plan, so these answers are AI suggestions "
+                                               "without source links. Please double-check them.")
+    return _finish(job, AIJob.Status.COMPLETED, note)
 
 
 def _finish(job, status, error=""):

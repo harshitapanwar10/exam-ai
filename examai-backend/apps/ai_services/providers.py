@@ -24,7 +24,23 @@ class AIConfigurationError(AIError):
 
 
 class AIProviderError(AIError):
-    """The provider call failed (network, quota, HTTP error)."""
+    """The provider call failed (network, quota, HTTP error). `status` is the HTTP status when there was one."""
+
+    def __init__(self, message="", status=None):
+        super().__init__(message)
+        self.status = status
+
+
+class AIKeyError(AIProviderError):
+    """The provider rejected the API key (wrong, expired, disabled)."""
+
+
+class AIModelError(AIProviderError):
+    """The configured model name does not exist / is not available."""
+
+
+class AIRateLimitError(AIProviderError):
+    """Quota or rate limit reached (typical on free plans)."""
 
 
 class AIInvalidResponse(AIError):
@@ -65,9 +81,33 @@ class BaseProvider:
     def __init__(self, api_key, model="", base_url=""):
         self.api_key, self.model, self.base_url = api_key, model or self.default_model, base_url
 
+    max_tries = 3                       # call_json lowers this to 1 for the optional search attempt
+    quick = False                       # search attempt: do not wait out a 429, fall back instead
+    search_disabled = False             # set when the provider refused web search (e.g. not on the free plan)
+
+    @staticmethod
+    def _classify(status, body_text):
+        """Turn an HTTP error into a typed, beginner-readable error (the raw body is cut short, never the key)."""
+        low = (body_text or "").lower()
+        short = (body_text or "")[:200].replace("\n", " ")
+        if status == 401 or "api key not valid" in low or "api_key_invalid" in low or "invalid api key" in low or "incorrect api key" in low:
+            return AIKeyError(status=status, message="The AI provider rejected the API key. Check that AI_API_KEY in Render is the exact key from your provider and is not expired.")
+        if status == 404 or ("model" in low and ("not found" in low or "is not supported" in low)):
+            return AIModelError(status=status, message="The AI model name was not found. Remove AI_MODEL in Render to use the default, or set it to a model your key can use.")
+        if status == 429:
+            return AIRateLimitError(status=status, message="The AI provider's usage limit was reached (free plans allow only a few requests per minute and per day). Wait a while, then press 'Retry missing / failed'.")
+        return AIProviderError(f"AI provider error {status}: {short}", status=status)
+
+    @staticmethod
+    def _retry_delay(body_text):
+        m = re.search(r'retry(?:Delay"?:\s*"|\s+in\s+)(\d+(?:\.\d+)?)s', body_text or "", flags=re.IGNORECASE)
+        return min(float(m.group(1)) + 1, 30) if m else None
+
     def _post(self, url, *, headers, payload):
+        testing = getattr(settings, "TESTING", False)
         last = None
-        for attempt in range(2):                         # one retry on transient failures
+        for attempt in range(self.max_tries):
+            delay = 0.5 * (attempt + 1)
             try:
                 r = requests.post(url, headers=headers, json=payload, timeout=settings.AI_TIMEOUT_SECONDS)
             except requests.RequestException as e:
@@ -78,11 +118,26 @@ class BaseProvider:
                         return r.json()
                     except ValueError:
                         raise AIProviderError("The AI provider returned a non-JSON body.")
-                last = AIProviderError(f"AI provider error {r.status_code}: {r.text[:300]}")
-                if r.status_code not in (429, 500, 502, 503, 504):
+                last = self._classify(r.status_code, r.text)
+                if r.status_code not in (429, 500, 502, 503, 504) or (r.status_code == 429 and self.quick):
                     break
-            time.sleep(0.5 * (attempt + 1) if not getattr(settings, "TESTING", False) else 0)
+                if r.status_code == 429:
+                    delay = self._retry_delay(r.text) or 8 * (attempt + 1)
+            if attempt < self.max_tries - 1 and (attempt == 0 or isinstance(last, AIRateLimitError)):   # 2 tries; 3 only for rate limits
+                time.sleep(0 if testing else delay)
+            else:
+                break
         raise last
+
+    def check(self):
+        """Cheap connection test used by the admin 'Test AI connection' button. Returns a dict, raises AIError."""
+        old = self.max_tries
+        self.max_tries = 1
+        try:
+            res = self.generate("Reply with JSON only.", 'Return exactly {"ok": true}.', search=False)
+        finally:
+            self.max_tries = old
+        return {"model": res.model or self.model, "latency_ms": res.latency_ms, "model_listed": None}
 
     def generate(self, system: str, prompt: str, *, search: bool = False) -> AIResult:
         raise NotImplementedError
@@ -113,6 +168,23 @@ class GeminiProvider(BaseProvider):
         sources = [{"title": (c.get("web") or {}).get("title", ""), "url": (c.get("web") or {}).get("uri", "")}
                    for c in chunks if (c.get("web") or {}).get("uri")]
         return AIResult(text, sources, self.model, int((time.monotonic() - t0) * 1000))
+
+
+    def check(self):
+        t0 = time.monotonic()
+        try:
+            r = requests.get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+                             headers={"x-goog-api-key": self.api_key}, timeout=settings.AI_TIMEOUT_SECONDS)
+        except requests.RequestException as e:
+            raise AIProviderError(f"Could not reach Google: {e.__class__.__name__}")
+        if r.status_code >= 400:
+            raise self._classify(r.status_code, r.text)
+        names = {m.get("name", "").removeprefix("models/") for m in (r.json().get("models") or [])
+                 if "generateContent" in (m.get("supportedGenerationMethods") or [])}
+        if names and self.model not in names:
+            raise AIModelError(f"Your key works, but the model '{self.model}' is not available to it. Remove AI_MODEL in Render, "
+                               f"or set it to one of: {', '.join(sorted(n for n in names if 'flash' in n)[:6]) or 'see Google AI Studio'}.")
+        return {"model": self.model, "latency_ms": int((time.monotonic() - t0) * 1000), "model_listed": bool(names)}
 
 
 class AnthropicProvider(BaseProvider):

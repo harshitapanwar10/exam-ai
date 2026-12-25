@@ -95,6 +95,8 @@ envVarGroups:
         value: supabase
       - key: SUPABASE_STORAGE_BUCKET
         value: question-papers
+      - key: AI_PROVIDER              # Google Gemini (the key itself is AI_API_KEY below; without it the AI buttons say "not set up")
+        value: gemini
       - key: OTP_PROVIDER             # demo = free, no SMS, code shown on screen (college project). Use msg91 only if you have a paid SMS account.
         value: demo
   # Secrets: Render asks you to type these (they are NOT stored in GitHub)
@@ -107,6 +109,8 @@ envVarGroups:
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: AI_API_KEY                  # Google AI Studio key (free tier has limits) - paste it in Render only
         sync: false
       - key: BOOTSTRAP_ADMIN_USERNAME
         sync: false
