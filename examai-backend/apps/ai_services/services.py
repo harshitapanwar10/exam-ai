@@ -44,7 +44,7 @@ def ai_status() -> dict:
     from django.conf import settings
     try:
         p = providers.get_provider()
-        return {"configured": True, "provider": p.name, "model": p.model,
+        return {"configured": True, "provider": p.name, "model": providers.model_label(p),
                 "internet_research": bool(settings.AI_WEB_SEARCH and p.supports_sources)}
     except providers.AIConfigurationError:
         return {"configured": False, "provider": None, "model": None, "internet_research": False}
@@ -83,12 +83,12 @@ def test_connection() -> dict:
     try:
         info = p.check()
     except providers.AIKeyError as e:
-        return {"ok": False, "code": "ai_key_invalid", "provider": p.name, "model": p.model, "message": str(e)}
+        return {"ok": False, "code": "ai_key_invalid", "provider": p.name, "model": providers.model_label(p), "message": str(e)}
     except providers.AIModelError as e:
-        return {"ok": False, "code": "ai_model_invalid", "provider": p.name, "model": p.model, "message": str(e)}
+        return {"ok": False, "code": "ai_model_invalid", "provider": p.name, "model": providers.model_label(p), "message": str(e)}
     except providers.AIRateLimitError as e:
-        return {"ok": False, "code": "ai_rate_limited", "provider": p.name, "model": p.model, "message": str(e)}
+        return {"ok": False, "code": "ai_rate_limited", "provider": p.name, "model": providers.model_label(p), "message": str(e)}
     except providers.AIError as e:
-        return {"ok": False, "code": "ai_unavailable", "provider": p.name, "model": p.model, "message": str(e)}
+        return {"ok": False, "code": "ai_unavailable", "provider": p.name, "model": providers.model_label(p), "message": str(e)}
     return {"ok": True, "provider": p.name, "model": info["model"], "latency_ms": info["latency_ms"],
             "message": "The AI key works and the model is available."}

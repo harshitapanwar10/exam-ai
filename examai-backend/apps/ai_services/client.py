@@ -8,7 +8,7 @@ from .models import AIProcessingLog
 def call_json(*, feature, system, prompt, user=None, search=False, paper=None, job=None, counts_toward_quota=False, provider=None):
     """Returns (parsed_json, AIResult). Raises AIConfigurationError / AIProviderError / AIInvalidResponse."""
     provider = provider or providers.get_provider()          # raises AIConfigurationError (nothing is logged: no call was made)
-    log = AIProcessingLog(user=user, feature=feature, provider=provider.name, model=provider.model, paper=paper, job=job,
+    log = AIProcessingLog(user=user, feature=feature, provider=provider.name, model=providers.model_label(provider), paper=paper, job=job,
                           prompt_chars=len(system) + len(prompt), counts_toward_quota=counts_toward_quota)
     try:
         result = _generate(provider, system, prompt, search)

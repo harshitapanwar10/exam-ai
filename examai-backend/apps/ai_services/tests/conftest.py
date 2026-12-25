@@ -24,6 +24,19 @@ def answers_json(items):
     return json.dumps({"answers": items})
 
 
+@pytest.fixture(autouse=True)
+def _no_real_network_and_fresh_model_cache(monkeypatch):
+    """Tests must never reach Google: model-list GETs fail unless a test installs its own fake."""
+    import requests
+    providers.clear_model_cache()
+
+    def refuse(*a, **k):
+        raise requests.ConnectionError("network disabled in tests")
+    monkeypatch.setattr(providers.requests, "get", refuse)
+    yield
+    providers.clear_model_cache()
+
+
 @pytest.fixture
 def fake_ai(monkeypatch):
     FakeProvider.calls = []

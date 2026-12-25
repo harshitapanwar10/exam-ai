@@ -143,13 +143,125 @@ class BaseProvider:
         raise NotImplementedError
 
 
+_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+# Used ONLY if Google's model list cannot be read. Google retires/limits model names over time (e.g. 2.5 models are served only to
+# older projects), so the normal path asks Google which models THIS key can use instead of trusting a fixed name.
+_GEMINI_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash",
+                           "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+_GEMINI_SKIP = ("embedding", "tts", "image", "live", "audio", "native", "robotics", "computer", "imagen", "veo", "learnlm",
+                "-exp", "customtools", "gemma", "aqa", "nano", "banana")
+_MODEL_CACHE = {}                                 # sha256(api key)[:16] -> {"ts", "ranked": [...], "good": name, "bad": set()}
+_MODEL_CACHE_TTL = 3600
+
+
+def clear_model_cache():
+    _MODEL_CACHE.clear()
+
+
+def rank_gemini_models(names):
+    """Order usable text models best-first for answering MCQs on a FREE key: newest Flash-Lite (large free quota), then newest
+    Flash, then anything else; stable before preview; Pro last. Pure function (unit tested)."""
+    def key(n):
+        m = re.search(r"gemini-(\d+(?:\.\d+)?)", n)
+        version = float(m.group(1)) if m else 0.0
+        tier = 0 if "flash-lite" in n else 1 if "flash" in n else 2
+        return (tier, 1 if "preview" in n else 0, -version, n)
+    usable = [n for n in names if n.startswith("gemini-") and not any(x in n for x in _GEMINI_SKIP)]
+    return sorted(set(usable), key=key)
+
+
 class GeminiProvider(BaseProvider):
     name = "gemini"
-    default_model = "gemini-2.5-flash"
+    default_model = ""                            # empty = automatic (see _candidates)
     supports_sources = True
 
+    def __init__(self, api_key, model="", base_url=""):
+        self.api_key, self.base_url = api_key, base_url
+        self.explicit_model = (model or "").strip()
+
+    # --- model selection -------------------------------------------------------------------------------------------------
+    def _entry(self):
+        import hashlib
+        k = hashlib.sha256(self.api_key.encode()).hexdigest()[:16]
+        e = _MODEL_CACHE.get(k)
+        if e and time.monotonic() - e["ts"] > _MODEL_CACHE_TTL:
+            e = None
+        if e is None:
+            e = _MODEL_CACHE[k] = {"ts": time.monotonic(), "ranked": None, "good": "", "bad": set()}
+        return e
+
+    def list_models(self):
+        """All model names this key can call for generateContent. Raises typed errors (bad key, network)."""
+        names, token = [], ""
+        for _ in range(5):
+            try:
+                r = requests.get(f"{_GEMINI_BASE}/models?pageSize=200" + (f"&pageToken={token}" if token else ""),
+                                 headers={"x-goog-api-key": self.api_key}, timeout=settings.AI_TIMEOUT_SECONDS)
+            except requests.RequestException as e:
+                raise AIProviderError(f"Could not reach Google: {e.__class__.__name__}")
+            if r.status_code >= 400:
+                raise self._classify(r.status_code, r.text)
+            try:
+                data = r.json()
+            except ValueError:
+                raise AIProviderError("Google returned an unreadable model list.")
+            names += [m.get("name", "").removeprefix("models/") for m in (data.get("models") or [])
+                      if "generateContent" in (m.get("supportedGenerationMethods") or [])]
+            token = data.get("nextPageToken") or ""
+            if not token:
+                break
+        return names
+
+    def _candidates(self):
+        """Models to try, best first. A configured AI_MODEL is used as-is (no guessing)."""
+        if self.explicit_model:
+            return [self.explicit_model]
+        e = self._entry()
+        if e["ranked"] is None:
+            try:
+                e["ranked"] = rank_gemini_models(self.list_models()) or list(_GEMINI_FALLBACK_MODELS)
+            except (AIKeyError, AIRateLimitError):
+                raise
+            except AIProviderError:
+                e["ranked"] = list(_GEMINI_FALLBACK_MODELS)
+        order = ([e["good"]] if e["good"] else []) + [m for m in e["ranked"] if m != e["good"] and m not in e["bad"]]
+        return order[:4]
+
+    @property
+    def model(self):
+        return self._candidates()[0]
+
+    @property
+    def model_label(self):
+        """For the status API: never makes a network call."""
+        if self.explicit_model:
+            return self.explicit_model
+        e = self._entry()
+        return e["good"] or (e["ranked"][0] if e["ranked"] else "automatic")
+
+    # --- requests ---------------------------------------------------------------------------------------------------------
     def generate(self, system, prompt, *, search=False):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        last = None
+        for m in self._candidates():
+            try:
+                res = self._generate_with(m, system, prompt, search)
+            except AIModelError as e:
+                last = e
+                if not self.explicit_model:
+                    self._entry()["bad"].add(m)
+                    self._entry()["good"] = "" if self._entry()["good"] == m else self._entry()["good"]
+                continue
+            if not self.explicit_model:
+                self._entry()["good"] = m
+            return res
+        if self.explicit_model:
+            raise AIModelError(f"The AI model '{self.explicit_model}' (set as AI_MODEL in Render) was not found for your key. "
+                               f"Delete AI_MODEL in Render so EXAMAI picks a working model automatically.")
+        raise AIModelError("EXAMAI could not find a Gemini model that your API key can use. Press 'Test AI connection' to see "
+                           "which models Google offers your key.") from last
+
+    def _generate_with(self, model, system, prompt, search):
+        url = f"{_GEMINI_BASE}/models/{model}:generateContent"
         payload = {"systemInstruction": {"parts": [{"text": system}]},
                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                    "generationConfig": {"temperature": 0.1}}
@@ -163,28 +275,32 @@ class GeminiProvider(BaseProvider):
         if not cands:
             raise AIProviderError(f"Gemini returned no candidates ({(data.get('promptFeedback') or {}).get('blockReason', 'unknown')}).")
         parts = (cands[0].get("content") or {}).get("parts") or []
-        text = "".join(p.get("text", "") for p in parts)
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
         chunks = ((cands[0].get("groundingMetadata") or {}).get("groundingChunks")) or []
         sources = [{"title": (c.get("web") or {}).get("title", ""), "url": (c.get("web") or {}).get("uri", "")}
                    for c in chunks if (c.get("web") or {}).get("uri")]
-        return AIResult(text, sources, self.model, int((time.monotonic() - t0) * 1000))
-
+        return AIResult(text, sources, model, int((time.monotonic() - t0) * 1000))
 
     def check(self):
+        """Real connection test: (1) ask Google for the key's model list, (2) send one small real generateContent request."""
         t0 = time.monotonic()
+        names = self.list_models()                                   # AIKeyError here = wrong key
+        if not names:
+            raise AIModelError("Your key works, but Google lists no text models for it. Check that the Gemini API is enabled "
+                               "for the project in Google AI Studio.")
+        if self.explicit_model and self.explicit_model not in names:
+            raise AIModelError(f"Your key works, but the model '{self.explicit_model}' (AI_MODEL) is not available to it. Delete AI_MODEL in "
+                               f"Render to use an automatic choice, or use one of: {', '.join(rank_gemini_models(names)[:5]) or 'see AI Studio'}.")
+        entry = self._entry()
+        entry["ranked"] = rank_gemini_models(names) or entry["ranked"]
+        old = self.max_tries
+        self.max_tries = 1
         try:
-            r = requests.get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
-                             headers={"x-goog-api-key": self.api_key}, timeout=settings.AI_TIMEOUT_SECONDS)
-        except requests.RequestException as e:
-            raise AIProviderError(f"Could not reach Google: {e.__class__.__name__}")
-        if r.status_code >= 400:
-            raise self._classify(r.status_code, r.text)
-        names = {m.get("name", "").removeprefix("models/") for m in (r.json().get("models") or [])
-                 if "generateContent" in (m.get("supportedGenerationMethods") or [])}
-        if names and self.model not in names:
-            raise AIModelError(f"Your key works, but the model '{self.model}' is not available to it. Remove AI_MODEL in Render, "
-                               f"or set it to one of: {', '.join(sorted(n for n in names if 'flash' in n)[:6]) or 'see Google AI Studio'}.")
-        return {"model": self.model, "latency_ms": int((time.monotonic() - t0) * 1000), "model_listed": bool(names)}
+            res = self.generate("Reply with JSON only.", 'Return exactly {"ok": true}.', search=False)
+        finally:
+            self.max_tries = old
+        return {"model": res.model, "latency_ms": int((time.monotonic() - t0) * 1000), "model_listed": True,
+                "models_available": len(names)}
 
 
 class AnthropicProvider(BaseProvider):
@@ -232,6 +348,11 @@ class OpenAICompatibleProvider(BaseProvider):
             raise AIProviderError("The AI provider returned no choices.")
         return AIResult((choices[0].get("message") or {}).get("content") or "", [], data.get("model", self.model),
                         int((time.monotonic() - t0) * 1000))
+
+
+def model_label(provider):
+    """Model name for display/logging WITHOUT any network call (Gemini resolves its model lazily)."""
+    return getattr(provider, "model_label", None) or provider.model
 
 
 PROVIDERS = {"gemini": GeminiProvider, "anthropic": AnthropicProvider, "openai": OpenAICompatibleProvider}

@@ -183,7 +183,7 @@ Not proven online yet: real SMS, Supabase file storage, OCR for scanned papers (
 |---|---|---|
 | `AI_PROVIDER` | `gemini` (default), `anthropic` or `openai` | optional |
 | `AI_API_KEY` | the key from your provider's website | **required for AI** |
-| `AI_MODEL` | a model name from the provider | optional |
+| `AI_MODEL` | leave EMPTY (Gemini picks a model your key can use automatically) | optional |
 | `AI_WEB_SEARCH` | `true` (default) / `false` | optional |
 | `AI_ANSWER_BATCH_SIZE`, `AI_PAPER_ANSWER_LIMIT_PER_DAY`, `AI_DAILY_LIMIT_STUDENT` | limits | optional |
 
@@ -210,6 +210,10 @@ Click **Save Changes**. Render restarts the service by itself (or use **Manual D
 
 **Step 3 – test.** Log in as the Super Admin → open any paper → **View & edit answer key** → **Test AI connection**. It tells you in plain words whether the key and model are fine. (This check does not use up your daily answer quota.)
 
-**Free-tier limits (Google changes them – check aistudio.google.com/rate-limit for your real numbers).** The free tier has small per-minute and per-day request limits, per Google project (not per key), and a daily reset at midnight US Pacific time. Newer/stronger models can have very low free limits (reports: about 20 requests a day for "Flash" models, more for "Flash-Lite"). EXAMAI sends 5 questions per request (`AI_ANSWER_BATCH_SIZE`), so a 100-question paper needs about 20 requests. If you hit the limit the job stops, keeps the answers already made, and says so; press **Retry missing / failed** later. Free-tier prompts may be used by Google to improve its products, so do not send private material. Google Search grounding (the source links) may not be included in the free tier; the app then falls back to normal answers labelled **AI suggestion – unverified**, without any links. If a model name is rejected, set `AI_MODEL` to one shown in AI Studio (for example a "flash-lite" model) or remove `AI_MODEL`.
+**Free-tier limits (Google changes them – check aistudio.google.com/rate-limit for your real numbers).** The free tier has small per-minute and per-day request limits, per Google project (not per key), and a daily reset at midnight US Pacific time. Newer/stronger models can have very low free limits (reports: about 20 requests a day for "Flash" models, more for "Flash-Lite"). EXAMAI sends 5 questions per request (`AI_ANSWER_BATCH_SIZE`), so a 100-question paper needs about 20 requests. If you hit the limit the job stops, keeps the answers already made, and says so; press **Retry missing / failed** later. Free-tier prompts may be used by Google to improve its products, so do not send private material. Google Search grounding (the source links) may not be included in the free tier; the app then falls back to normal answers labelled **AI suggestion – unverified**, without any links. **Model name – you do not need to set `AI_MODEL`.** Google retires and restricts model names (for example the 2.5 models are served only to older projects, so a fixed name gives "model not found" on a new key). EXAMAI therefore asks Google which models *your key* can use and picks the best one automatically (newest *Flash-Lite* first because it has the largest free quota, then *Flash*). If a model is refused it tries the next one. Only set `AI_MODEL` if you want a specific model (for example a Flash model for better quality); if that name ever stops working, **delete** `AI_MODEL` in Render. `AI_PROVIDER` is not needed either (`gemini` is the default).
+
+**Test AI connection** (admin button) asks Google for the model list (proves the key) and then sends one real small request (proves the model answers). It uses one request of your daily quota.
+
+**About source links.** With search available, Gemini reports the websites it searched. EXAMAI keeps a link the AI cites only if its website was among them, so the website is genuine, but the exact page path is written by the AI and is not guaranteed. Without search, answers have no links.
 
 **Which service to redeploy:** only **exam-ai-ocr** (the backend). The website (Static Site) needs a redeploy only because of the new buttons in this update.

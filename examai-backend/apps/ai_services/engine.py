@@ -179,7 +179,7 @@ def run_job(job_id) -> AIJob:
         provider = providers.get_provider()
     except providers.AIConfigurationError as e:
         return _finish(job, AIJob.Status.FAILED, str(e))
-    job.provider, job.model = provider.name, provider.model
+    job.provider, job.model = provider.name, providers.model_label(provider)
     qs = list(paper.questions.filter(is_duplicate=False).prefetch_related("options").select_related("answer", "examination")
               .order_by("question_number"))
     todo, skipped = [], 0
@@ -208,6 +208,8 @@ def run_job(job_id) -> AIJob:
                                      user=job.requested_by, search=settings.AI_WEB_SEARCH and provider.supports_sources,
                                      paper=paper, job=job, provider=provider)
             cleaned = validate_answers(data, batch)
+            if result.model:
+                job.model = result.model                    # record the model that really answered (Gemini picks automatically)
         except (providers.AIConfigurationError, providers.AIKeyError, providers.AIModelError) as e:
             return _finish(job, AIJob.Status.FAILED, str(e))
         except providers.AIRateLimitError as e:          # the next batches would hit the same limit: stop, keep what is done
@@ -223,7 +225,7 @@ def run_job(job_id) -> AIJob:
         for i, q in batch:
             a = cleaned.get(i) or {"answer": None, "confidence": None, "explanation_en": "", "explanation_hi": "",
                                    "short": "", "urls": [], "subject": None, "topic": None, "difficulty": None}
-            bucket = store_answer(q, a, provider.name, result.model or provider.model, result.sources, paper)
+            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper)
             setattr(job, bucket, getattr(job, bucket) + 1)
             job.processed += 1
         job.save()
