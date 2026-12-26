@@ -155,3 +155,19 @@ table.t{width:100%;border-collapse:collapse;font-size:.9rem}
 .q-card{border:1px solid var(--line);border-radius:14px;padding:.9rem 1rem;background:#fff}
 .pill-row{display:flex;gap:.4rem;flex-wrap:wrap}
 ::selection{background:var(--sky-200)}
+
+/* ---------- OMR answer sheet */
+.omr-sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.35rem 1.4rem}
+.omr-row{display:flex;align-items:center;gap:.6rem;padding:.35rem .4rem;border-radius:12px;border:1px solid transparent}
+.omr-row.done{background:var(--sky-50);border-color:var(--line)}
+.omr-no{min-width:2rem;text-align:right;font-variant-numeric:tabular-nums}
+.omr-bubbles{display:flex;gap:.4rem;flex:1}
+.omr-bubble{width:36px;height:36px;border-radius:50%;border:2px solid var(--sky-300);background:#fff;color:var(--ink-2);font:inherit;font-weight:700;font-size:.82rem;cursor:pointer;display:inline-grid;place-items:center;transition:background .12s,transform .12s,color .12s}
+.omr-bubble:hover{background:var(--sky-100)} .omr-bubble:active{transform:scale(.92)}
+.omr-bubble.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.omr-x{border:0;background:transparent;color:var(--muted);cursor:pointer;padding:.4rem;border-radius:8px} .omr-x:disabled{opacity:.3;cursor:default}
+.omr-progress{height:10px;border-radius:99px;background:var(--sky-100);overflow:hidden} .omr-progress i{display:block;height:100%;background:linear-gradient(90deg,var(--sky-400),var(--sky-600));transition:width .35s ease}
+.omr-opt{display:flex;gap:.7rem;align-items:center;text-align:left;width:100%;border:1px solid var(--line);background:#fff;border-radius:14px;padding:.6rem .8rem;font:inherit;color:var(--ink);cursor:pointer}
+.omr-opt.on{border-color:var(--sky-500);background:var(--sky-50)}
+.omr-actions{position:sticky;bottom:calc(.5rem + var(--safe-bottom,0px));z-index:5}
+@media (max-width:520px){.omr-sheet{grid-template-columns:1fr}.omr-bubble{width:40px;height:40px}}

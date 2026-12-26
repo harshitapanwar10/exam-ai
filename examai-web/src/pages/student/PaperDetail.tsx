@@ -45,7 +45,7 @@ export default function PaperDetail() {
     </div>
     {READY.includes(p.status) && <GenerateBar paperId={p.id} st={ak.st} active={ak.active} reload={() => { ak.reload(); qs.reload() }} showLink />}
     {READY.includes(p.status) && <>
-      <div className="row spread"><h2>Extracted questions</h2><Btn className="sm" onClick={() => setDlg('key')}><KeyRound size={15} />Enter answers by hand (optional)</Btn></div>
+      <div className="row spread"><h2>Extracted questions</h2><span className="row" style={{ gap: '.4rem' }}><Link className="btn sm" to={`/app/papers/${p.id}/omr`}><KeyRound size={15} />OMR answer sheet</Link><Btn className="sm" onClick={() => setDlg('key')}>Paste answer key text</Btn></span></div>
       <Async state={qs}>{d => !d ? null : d.results.length === 0 ? <div className="card muted">No questions were extracted. Try re-uploading a clearer file.</div> : <>
         <div className="stack-sm">{d.results.map(q => <div key={q.id} className="q-card">
           <div className="row spread"><b>Q{q.question_number ?? '–'}</b><div className="pill-row">

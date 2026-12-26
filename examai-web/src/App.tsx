@@ -12,6 +12,7 @@ const Upload = page(() => import('./pages/student/Upload'))
 const Papers = page(() => import('./pages/student/Papers'))
 const PaperDetail = page(() => import('./pages/student/PaperDetail'))
 const AnswerKeyPage = page(() => import('./pages/student/AnswerKey'))
+const OmrPage = page(() => import('./pages/student/Omr'))
 const Tests = page(() => import('./pages/student/Tests'))
 const TestDetail = page(() => import('./pages/student/TestDetail'))
 const Exam = page(() => import('./pages/student/Exam'))
@@ -59,6 +60,7 @@ export default function App() {
       <Route path="papers" element={<Papers />} />
       <Route path="papers/:id" element={<PaperDetail />} />
       <Route path="papers/:id/answers" element={<AnswerKeyPage />} />
+      <Route path="papers/:id/omr" element={<OmrPage />} />
       <Route path="tests" element={<Tests />} />
       <Route path="tests/:id" element={<TestDetail />} />
       <Route path="results" element={<Results />} />
