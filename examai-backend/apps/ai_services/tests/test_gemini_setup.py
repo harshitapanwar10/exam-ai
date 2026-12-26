@@ -125,7 +125,8 @@ def test_connection_test_ok_sends_a_real_request_and_never_returns_the_key(auth,
     r = adm.post("/api/v1/ai/test-connection/")
     j = r.json()
     assert r.status_code == 200 and j["ok"] is True and "SECRET-KEY-123" not in r.content.decode()
-    assert len(calls) == 1 and calls[0]["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")     # a real request was made
+    assert calls[0]["url"].endswith("/models/gemini-3.5-flash-lite:generateContent") and "tools" not in calls[0]["json"]   # a real request was made
+    assert "tools" in calls[1]["json"] and j["google_search"]["available"] is True                            # then the Google Search probe
     assert j["model"] == "gemini-3.5-flash-lite"
 
 
