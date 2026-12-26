@@ -1,3 +1,4 @@
+from django.utils import timezone
 from django.db import IntegrityError, transaction
 
 from apps.core.exceptions import Conflict, DomainError, Forbidden
@@ -9,7 +10,7 @@ from .models import AIJob
 from .tasks import generate_answers_task
 
 
-def start_answer_job(paper, user, *, force=False, question_ids=None, only_missing=False) -> AIJob:
+def start_answer_job(paper, user, *, force=False, question_ids=None, only_missing=False, only_uncertain=False) -> AIJob:
     from apps.question_papers.models import UploadedPaper
     from apps.core.permissions import has_perm, REVIEW_PAPERS, VERIFY_ANSWERS
     if not (paper.uploaded_by_id == user.pk or has_perm(user, REVIEW_PAPERS) or has_perm(user, VERIFY_ANSWERS)):
@@ -25,17 +26,41 @@ def start_answer_job(paper, user, *, force=False, question_ids=None, only_missin
         from apps.core.exceptions import ServiceUnavailable
         raise ServiceUnavailable("AI features are not configured on this server.", "ai_not_configured")
     quota.check_paper_job_quota(user)
+    reap_stale_jobs(paper)
     try:
         with transaction.atomic():
             ids = [str(i) for i in (question_ids or [])]
             if ids and paper.questions.filter(pk__in=ids).count() != len(set(ids)):
                 raise DomainError("Some selected questions do not belong to this paper.", "bad_question_selection")
-            job = AIJob.objects.create(paper=paper, requested_by=user, force=force or bool(ids), question_ids=ids, only_missing=only_missing)
+            job = AIJob.objects.create(paper=paper, requested_by=user, force=force or bool(ids), question_ids=ids, only_missing=only_missing, only_uncertain=only_uncertain)
     except IntegrityError:
         raise Conflict("Answer generation is already running for this paper.", "ai_job_active")
     def fail_job():
         AIJob.objects.filter(pk=job.pk, status__in=["queued", "running"]).update(status="failed", error="Could not start answer generation. Try again.")
     transaction.on_commit(lambda: dispatch(generate_answers_task, str(job.pk), on_error=fail_job))
+    return job
+
+
+def reap_stale_jobs(paper=None):
+    """A job whose server restarted mid-run stays 'running' forever and would block this paper. Mark it interrupted so the
+    student can simply press Retry / Resume (finished answers are kept)."""
+    from datetime import timedelta
+    from django.utils import timezone
+    qs = AIJob.objects.filter(status__in=["queued", "running"], updated_at__lt=timezone.now() - timedelta(minutes=10))
+    if paper is not None:
+        qs = qs.filter(paper=paper)
+    return qs.update(status="failed", error="Generation was interrupted (the server restarted or stopped). Answers already made were kept. Press Retry to continue.")
+
+
+def cancel_job(job, user):
+    from apps.core.permissions import has_perm, REVIEW_PAPERS
+    if not (job.requested_by_id == user.pk or job.paper.uploaded_by_id == user.pk or has_perm(user, REVIEW_PAPERS)):
+        raise Forbidden("You cannot cancel this job.")
+    if job.status not in ("queued", "running"):
+        raise Conflict("This job has already finished.", "ai_job_finished")
+    AIJob.objects.filter(pk=job.pk, status__in=["queued", "running"]).update(status="cancelled", error="Cancelled. Answers already made were kept.",
+                                                                              finished_at=timezone.now())
+    job.refresh_from_db()
     return job
 
 
@@ -72,12 +97,15 @@ def paper_answer_summary(paper) -> dict:
     from apps.questions.models import CorrectAnswer
     S = CorrectAnswer.Status
     qs = paper.questions.filter(is_duplicate=False).select_related("answer")
-    out = {"total": 0, "with_answer": 0, "ai_suggested": 0, "source_supported": 0, "verified_or_corrected": 0, "needs_manual": 0, "no_answer": 0}
+    out = {"total": 0, "with_answer": 0, "ai_suggested": 0, "source_supported": 0, "verified_or_corrected": 0, "needs_manual": 0, "no_answer": 0,
+           "conflicting": 0, "unreadable": 0}
     for q in qs:
         out["total"] += 1
         a = getattr(q, "answer", None)
         if a is None:
             out["no_answer"] += 1
+        elif a.verification_status == S.UNREADABLE:
+            out["unreadable"] += 1
         elif not a.correct_option:
             out["needs_manual"] += 1
         else:
@@ -86,6 +114,8 @@ def paper_answer_summary(paper) -> dict:
                 out["ai_suggested"] += 1
             elif a.verification_status == S.SOURCE_SUPPORTED:
                 out["source_supported"] += 1
+            elif a.verification_status == S.CONFLICTING:
+                out["conflicting"] += 1
             else:
                 out["verified_or_corrected"] += 1
     return out
@@ -115,6 +145,14 @@ def test_connection() -> dict:
     """AI check + a live check of the free online search from THIS server (so Render networking problems are visible)."""
     from . import search
     out = _test_connection_ai()
+    try:                                       # does THIS key accept Google Search grounding? (free keys on Gemini 3.x: usually not)
+        p = providers.get_provider()
+        if hasattr(p, "grounding_available") and out.get("ok"):
+            ok = bool(p.grounding_available())
+            out["google_search"] = {"available": ok, "message": "Google Search grounding works with this key, so Gemini can use it too." if ok else
+                                    "Google Search grounding is NOT available for this key/plan (normal on the free tier). EXAMAI uses its own free search instead."}
+    except providers.AIError:
+        pass
     try:
         out["search"] = search.test_search()
     except Exception as e:                       # never let the diagnostics break the button

@@ -173,7 +173,7 @@ def _map_taxonomy(q, a, paper):
 
 
 @transaction.atomic
-def store_answer(q, a, provider_name, model, sources, paper=None, support=None) -> str:
+def store_answer(q, a, provider_name, model, sources, paper=None, support=None, conflict=None) -> str:
     """Returns the outcome bucket: source_supported | ai_suggested | needs_manual."""
     _map_taxonomy(q, a, paper)
     generated_by = f"{provider_name}:{model}"
@@ -185,12 +185,32 @@ def store_answer(q, a, provider_name, model, sources, paper=None, support=None) 
     refs = support if support is not None else grounded_references(a["urls"], sources)
     q.references.filter(added_by__isnull=True).delete()        # a regenerated answer replaces the previous AI references
     status = Status.SOURCE_SUPPORTED if refs else Status.AI_SUGGESTED
+    if conflict:                                                # sources disagree with the AI: show both, decide nothing
+        labels = ", ".join(sorted(conflict))
+        refs = [r for l in sorted(conflict) for r in conflict[l]][:2] + list(refs)[:1]
+        status = Status.CONFLICTING
+        a = {**a, "short": f"Sources found online point to option {labels}, but the AI chose {a['answer']}. Please check manually.",
+             "explanation_en": f"Sources found online point to option {labels}, but the AI chose {a['answer']}.\n\n" + a["explanation_en"]}
     for r in refs:
         add_reference(q, title=r["title"], url=r["url"], supporting_text=r.get("sentence", ""))        # classification/official flag computed from the domain
     apply_answer(q, option=a["answer"], status=status, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
                  generated_by=generated_by, confidence=a["confidence"], reason="AI generated",
                  explanation=_explanation(q, a), short_explanation=a["short"])
-    return status.value if status == Status.SOURCE_SUPPORTED else "ai_suggested"
+    return {Status.SOURCE_SUPPORTED: "source_supported", Status.CONFLICTING: "needs_manual"}.get(status, "ai_suggested")
+
+
+UNCERTAIN = (Status.AI_SUGGESTED, Status.NEEDS_MANUAL, Status.CONFLICTING, Status.UNREADABLE)
+
+
+def is_unreadable(q) -> bool:
+    return len(q.options.all()) < 2 or len(((q.text_en or "") + (q.text_hi or "")).strip()) < 8
+
+
+def mark_unreadable(q):
+    apply_answer(q, option=None, status=Status.UNREADABLE, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
+                 generated_by="examai:readability", confidence=None, reason="Question or options could not be read",
+                 explanation="", short_explanation="The question text or its options could not be read, so no answer was guessed. "
+                                                     "Check the extraction or enter the answer by hand.")
 
 
 def is_protected(q, force: bool) -> bool:
@@ -228,26 +248,42 @@ def run_job(job_id) -> AIJob:
         a = getattr(q, "answer", None)
         if job.only_missing and a is not None and a.correct_option:
             skipped += 1
-        elif len(q.options.all()) < 2:
+        elif job.only_uncertain and a is not None and a.correct_option and a.verification_status not in UNCERTAIN:
             skipped += 1
         elif is_protected(q, job.force):
             skipped += 1
+        elif is_unreadable(q):
+            skipped += 1
+            if a is None or a.verification_status != Status.UNREADABLE:
+                mark_unreadable(q)
+                job.needs_manual += 1
         else:
             todo.append(q)
     job.total, job.skipped = len(todo), skipped
-    job.save(update_fields=["total", "skipped", "provider", "model", "updated_at"])
+    job.save(update_fields=["total", "skipped", "needs_manual", "provider", "model", "updated_at"])
     size = max(1, settings.AI_ANSWER_BATCH_SIZE)
     last_error = ""
     strategy = search_strategy(provider)
     retriever = search.Retriever(job) if strategy == "retrieval" else None
     system_prompt = SYSTEM_PROMPT + (EVIDENCE_RULES if retriever else "")
+    grounded = False                      # Google Search grounding too, but only where THIS key/model really supports it
+    if retriever and settings.AI_GOOGLE_GROUNDING and hasattr(provider, "grounding_available"):
+        try:
+            grounded = bool(provider.grounding_available())
+        except providers.AIError:
+            grounded = False
+        retriever.grounding = grounded
+    SAVE = ["processed", "source_supported", "ai_suggested", "needs_manual", "skipped", "failed_batches", "total", "model",
+            "search_stats", "updated_at"]                                   # never "status": a cancel must not be overwritten
     for start in range(0, len(todo), size):
+        if AIJob.objects.filter(pk=job.pk).values_list("status", flat=True).first() == AIJob.Status.CANCELLED:
+            return AIJob.objects.get(pk=job.pk)                              # the student pressed Cancel
         chunk = todo[start:start + size]
         batch = list(enumerate(chunk, 1))
         evidence = {i: retriever.evidence_for(q) for i, q in batch} if retriever else None
         try:
             data, result = call_json(feature="paper_answers", system=system_prompt, prompt=build_prompt(batch, evidence),
-                                     user=job.requested_by, search=(strategy == "grounding" and provider.supports_sources),
+                                     user=job.requested_by, search=((strategy == "grounding" and provider.supports_sources) or grounded),
                                      paper=paper, job=job, provider=provider)
             cleaned = validate_answers(data, batch)
             if result.model:
@@ -267,22 +303,30 @@ def run_job(job_id) -> AIJob:
         for i, q in batch:
             a = cleaned.get(i) or {"answer": None, "confidence": None, "explanation_en": "", "explanation_hi": "",
                                    "short": "", "urls": [], "subject": None, "topic": None, "difficulty": None}
-            support = None
+            support, conflict = None, None
             if retriever is not None:
                 support = []
                 if a["answer"]:
-                    support = search.find_support(q, a["answer"], evidence.get(i) or [], a.get("quote", ""))
+                    docs = list(evidence.get(i) or [])
+                    support = search.find_support(q, a["answer"], docs, a.get("quote", ""))
                     if not support:                       # second, answer-specific search (free Wikipedia only)
                         opt = next((o for o in q.options.all() if o.label == a["answer"]), None)
                         txt = ((opt.text_en or opt.text_hi) if (q.text_en or "").strip() else (opt.text_hi or opt.text_en)) if opt else ""
-                        support = search.find_support(q, a["answer"], retriever.verification_docs(q, txt))
-                    retriever.supported += bool(support)
-            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper, support=support)
+                        extra_docs = retriever.verification_docs(q, txt)
+                        docs += extra_docs
+                        support = search.find_support(q, a["answer"], extra_docs)
+                    conflict = search.find_conflicts(q, a["answer"], docs) or None
+                    if grounded and result.sources:       # Google's own grounding sources (domain-checked) also count
+                        have = {r["url"] for r in support}
+                        support += [r for r in grounded_references(a["urls"], result.sources) if r["url"] not in have][:2]
+                    retriever.supported += bool(support) and not conflict
+                    retriever.conflicts += bool(conflict)
+            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper, support=support, conflict=conflict)
             setattr(job, bucket, getattr(job, bucket) + 1)
             job.processed += 1
         if retriever:
             job.search_stats = retriever.summary()               # live progress of the search diagnostics
-        job.save()
+        job.save(update_fields=SAVE)
     if retriever:
         job.search_stats = retriever.summary()
     if todo and job.processed == 0:

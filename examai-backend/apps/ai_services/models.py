@@ -40,6 +40,7 @@ class AIJob(TimeStampedModel):
         RUNNING = "running"
         COMPLETED = "completed"
         FAILED = "failed"
+        CANCELLED = "cancelled"
 
     paper = models.ForeignKey("question_papers.UploadedPaper", on_delete=models.CASCADE, related_name="ai_jobs")
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="ai_jobs")
@@ -47,6 +48,7 @@ class AIJob(TimeStampedModel):
     force = models.BooleanField(default=False)
     question_ids = models.JSONField(default=list, blank=True)       # [] = whole paper; otherwise only these questions
     only_missing = models.BooleanField(default=False)                # retry: only questions with no usable answer
+    only_uncertain = models.BooleanField(default=False)              # regenerate: only unverified / needs-manual / conflicting / unreadable
     total = models.PositiveIntegerField(default=0)
     processed = models.PositiveIntegerField(default=0)
     source_supported = models.PositiveIntegerField(default=0)

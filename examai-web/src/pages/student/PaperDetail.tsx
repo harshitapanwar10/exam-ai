@@ -10,8 +10,9 @@ import { GenerateBar, useAnswerStatus } from './answerKeyShared'
 
 const READY = ['awaiting_verification', 'approved', 'published']
 const ANSWER_LABEL: Record<string, [string, 'ok' | 'warn' | 'gray' | 'bad']> = {
-  officially_verified: ['Officially verified', 'ok'], source_supported: ['Answer from paper/source', 'ok'], ai_suggested: ['AI suggestion – unverified', 'warn'],
-  needs_manual_verification: ['Needs manual check', 'gray'], disputed: ['Disputed', 'bad'], corrected: ['Corrected', 'ok'] }
+  officially_verified: ['Officially verified', 'ok'], source_supported: ['Verified with sources', 'ok'], ai_suggested: ['AI suggestion – unverified', 'warn'],
+  needs_manual_verification: ['Needs manual review', 'gray'], disputed: ['Disputed', 'bad'], corrected: ['Corrected', 'ok'],
+  conflicting_sources: ['Conflicting sources', 'bad'], unreadable_question: ['Unreadable question', 'gray'] }
 
 export default function PaperDetail() {
   const { id } = useParams(); const nav = useNavigate(); const toast = useToast()

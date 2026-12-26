@@ -239,6 +239,25 @@ class GeminiProvider(BaseProvider):
         e = self._entry()
         return e["good"] or (e["ranked"][0] if e["ranked"] else "automatic")
 
+    def grounding_available(self):
+        """Does THIS key/model accept Google Search grounding? One tiny probe per key per hour (cached). Free keys on Gemini 3.x
+        usually say no; paid keys / older projects say yes. Never raises."""
+        e = self._entry()
+        if "grounding" in e:
+            return e["grounding"]
+        old = self.max_tries
+        self.max_tries = 1
+        try:
+            self._generate_with(self._candidates()[0], "Reply with OK.", "Say OK.", True)
+            e["grounding"] = True
+        except AIProviderError as ex:
+            if not isinstance(ex, (AIKeyError, AIModelError, AIRateLimitError)) and (ex.status is None or ex.status >= 500):
+                return False                                     # transient network/server problem: do not remember it
+            e["grounding"] = False                               # refused (400/403/404/429...): this key/plan has no search tool
+        finally:
+            self.max_tries = old
+        return e["grounding"]
+
     # --- requests ---------------------------------------------------------------------------------------------------------
     def generate(self, system, prompt, *, search=False):
         last = None

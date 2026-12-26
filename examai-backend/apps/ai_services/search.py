@@ -115,16 +115,29 @@ def find_support(question, label, docs, quote=""):
     qn = norm(quote)
     out = []
     for d in docs:
-        for sent in _split_sentences(d.get("text", "")):
+        if any(o["url"] == d["url"] for o in out):
+            continue                                              # same page found by two searches
+        for sent in _split_sentences(d.get("full") or d.get("text", "")):
             padded = f" {norm(sent)} "
             if not any(f" {c} " in padded for c in chosen) or any(f" {o} " in padded for o in others):
                 continue
             prefixes = {w[:5] for w in _tokens(sent)}
             hits = sum(1 for k in kws if k[:5] in prefixes)
-            if hits >= need or (len(qn) >= 15 and qn in norm(d["text"]) and qn in padded):
+            if hits >= need or (len(qn) >= 15 and qn in norm(d.get("full") or d["text"]) and qn in padded):
                 out.append({"url": d["url"], "title": d["title"], "sentence": sent[:300]})
                 break
     return out[:2]
+
+
+def find_conflicts(question, chosen, docs):
+    """{label: support} for OTHER options that the retrieved pages support (so sources disagree with the AI's choice)."""
+    out = {}
+    for opt in question.options.all():
+        if opt.label != chosen:
+            hit = find_support(question, opt.label, docs)
+            if hit:
+                out[opt.label] = hit
+    return out
 
 
 def is_official(url):
@@ -161,8 +174,36 @@ def _get_json(method, url, *, tries=2, **kw):
 
 
 # ------------------------------------------------------------------ Wikipedia
+def best_passages(full, keywords, extra="", n=4, limit=900):
+    """The few sentences of a long article most related to the question (and to the option being checked)."""
+    kw = [k[:5] for k in keywords]
+    ex = norm(extra)
+    scored = []
+    for i, sent in enumerate(_split_sentences(full)):
+        prefixes = {w[:5] for w in _tokens(sent)}
+        score = sum(1 for k in kw if k in prefixes) + (2 if ex and f" {ex} " in f" {norm(sent)} " else 0)
+        if score >= 2:
+            scored.append((-score, i, sent))
+    top = sorted(sorted(scored)[:n], key=lambda t: t[1])
+    out, used = [], 0
+    for _, _, sent in top:
+        if used + len(sent) > limit:
+            break
+        out.append(sent)
+        used += len(sent) + 1
+    return " ".join(out)
+
+
+def reshape(doc, keywords=None, extra=""):
+    """Evidence text for the AI = best passages of the whole article + its intro. Verification still reads the whole article."""
+    if not doc.get("full"):
+        return doc
+    passages = best_passages(doc["full"], keywords or [], extra)
+    return {**doc, "text": clean_text(f"{passages} {doc.get('intro', '')}")[:1400]}
+
+
 def wikipedia_search(query, lang="en", limit=3):
-    """-> [{title,url,text,provider}]  (text = article intro + matching snippet). Free, keyless."""
+    """-> [{title,url,text,intro,full,provider}]. Free, keyless. `full` = whole article text of the best hit (<=40k chars)."""
     base = f"https://{lang}.wikipedia.org/w/api.php"
     hdr = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     data = _get_json("GET", base, headers=hdr, params={"action": "query", "list": "search", "srsearch": query, "srlimit": limit,
@@ -175,12 +216,24 @@ def wikipedia_search(query, lang="en", limit=3):
                                                         "exchars": 1000, "exlimit": limit, "titles": "|".join(snippets), "redirects": 1,
                                                         "format": "json", "formatversion": 2})
     extracts = {p.get("title"): clean_text(p.get("extract", "")) for p in (ext.get("query") or {}).get("pages") or []}
+    top = next(iter(snippets))
+    try:                                                          # the whole article of the best hit: facts are rarely in the intro
+        fullp = _get_json("GET", base, headers=hdr, params={"action": "query", "prop": "extracts", "explaintext": 1, "titles": top,
+                                                             "redirects": 1, "format": "json", "formatversion": 2})
+        pages = (fullp.get("query") or {}).get("pages") or []
+        full = re.sub(r"\n*=+ [^=\n]+ =+\n*", "\n", (pages[0].get("extract") or "") if pages else "")[:40000]
+    except SearchUnavailable:
+        full = ""
     out = []
     for title, snip in snippets.items():
-        text = clean_text(f"{extracts.get(title, '')} {snip}")
+        intro = extracts.get(title, "")
+        text = clean_text(f"{intro} {snip}")
         if text:
-            out.append({"title": f"{title} - Wikipedia", "url": f"https://{lang}.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
-                        "text": text[:1400], "provider": "wikipedia"})
+            d = {"title": f"{title} - Wikipedia", "url": f"https://{lang}.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
+                 "text": text[:1400], "intro": intro, "provider": "wikipedia"}
+            if title == top and full:
+                d["full"] = full
+            out.append(d)
     return out
 
 
@@ -236,7 +289,7 @@ class Retriever:
     def __init__(self, job=None):
         self.job, self.requests, self.failures, self.disabled_reason = job, 0, 0, ""
         self.found, self.asked = 0, 0
-        self.supported, self.verify_searches = 0, 0
+        self.supported, self.verify_searches, self.conflicts, self.grounding = 0, 0, 0, False
         self.stats = {}                                          # {"wikipedia": {"requests","cached","failed","errors":{}} , "tavily": {...}}
         self.use_tavily = bool(settings.TAVILY_API_KEY)
         self.use_wiki = settings.AI_SEARCH_WIKIPEDIA
@@ -298,11 +351,12 @@ class Retriever:
                 if found:
                     break
         seen, out = set(), []
+        kws = question_keywords(question)
         for d in docs:
             if d["url"] in seen:
                 continue
             seen.add(d["url"])
-            out.append({**d, "official": is_official(d["url"])})
+            out.append({**reshape(d, kws), "official": is_official(d["url"])})
         out.sort(key=lambda d: not d["official"])
         out = out[:4]
         for n, d in enumerate(out, 1):
@@ -323,7 +377,8 @@ class Retriever:
         lang = "hi" if is_devanagari(option_text) or (not (question.text_en or "").strip() and is_devanagari(stem)) else "en"
         self.verify_searches += 1
         try:
-            return [{**d, "official": is_official(d["url"]), "id": f"V{n}", "text": d["text"][:1000]}
+            kws = question_keywords(question)
+            return [{**reshape(d, kws, option_text), "official": is_official(d["url"]), "id": f"V{n}"}
                     for n, d in enumerate(self._call(f"wiki-{lang}", query, lambda: wikipedia_search(query, lang)), 1)]
         except SearchUnavailable as e:
             log.info("verification search skipped: %s", e)
@@ -333,7 +388,8 @@ class Retriever:
         """Stored on the job so the website can say what happened (no secrets)."""
         sources = [n for n, on in (("wikipedia", self.use_wiki), ("tavily", self.use_tavily)) if on]
         return {"mode": "retrieval", "sources": sources, "requests": self.requests, "questions": self.asked, "with_evidence": self.found,
-                "verify_searches": self.verify_searches, "supported": self.supported, "paused": self.disabled_reason, "by_source": self.stats}
+                "verify_searches": self.verify_searches, "supported": self.supported, "conflicts": self.conflicts,
+                "google_grounding": self.grounding, "paused": self.disabled_reason, "by_source": self.stats}
 
 
 def test_search():

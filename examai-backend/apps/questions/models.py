@@ -95,6 +95,8 @@ class CorrectAnswer(TimeStampedModel):
         NEEDS_MANUAL = "needs_manual_verification", "Needs Manual Verification"
         DISPUTED = "disputed", "Disputed"
         CORRECTED = "corrected", "Corrected"
+        CONFLICTING = "conflicting_sources", "Conflicting sources"      # sources point to a different option than the AI chose
+        UNREADABLE = "unreadable_question", "Unreadable question"        # question/options could not be read, so nothing was guessed
 
     class Source(models.TextChoices):
         AI = "ai", "AI generated"

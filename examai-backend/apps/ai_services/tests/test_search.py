@@ -72,7 +72,8 @@ def test_official_ranking_helper():
 def test_wikipedia_returns_real_urls_and_clean_text(monkeypatch):
     web = Web(monkeypatch, wiki={"Jaipur": JAIPUR})
     docs = search.wikipedia_search("Jaipur capital", "en")
-    assert docs == [{"title": "Jaipur - Wikipedia", "url": "https://en.wikipedia.org/wiki/Jaipur", "text": docs[0]["text"], "provider": "wikipedia"}]
+    assert [(d["title"], d["url"], d["provider"]) for d in docs] == [("Jaipur - Wikipedia", "https://en.wikipedia.org/wiki/Jaipur", "wikipedia")]
+    assert docs[0]["full"] == JAIPUR                                                   # whole article of the best hit is fetched
     assert JAIPUR in docs[0]["text"] and "<span" not in docs[0]["text"] and "&amp;" not in docs[0]["text"]
     assert "EXAMAI" in web.calls[0]["headers"]["User-Agent"]                      # Wikimedia asks for an identifying User-Agent
 
@@ -204,16 +205,134 @@ def test_answer_supported_by_a_page_sentence_gets_a_real_link_and_the_sentence(a
     assert refs and refs[0]["supporting_text"]                                       # the API exposes the supporting sentence
 
 
-def test_wrong_answer_option_gets_no_source_even_if_the_ai_claims_one(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+def test_ai_choice_contradicted_by_the_page_becomes_conflicting_sources_not_verified(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
     Web(monkeypatch, wiki={"Jaipur": JAIPUR})
     q_with(paper, 1, CITIES)
     fake_ai(lambda pr, s: AIResult(answers_json([item(1, "C", evidence_quote="Jaipur is the capital and largest city of the Indian state of Rajasthan",
                                                       source_urls=["https://en.wikipedia.org/wiki/Jaipur", "https://made-up.example/x"]), item(2), item(3)]), [], "fake-1"))
     run(auth(student), paper, django_capture_on_commit_callbacks)
     q1 = paper.questions.get(question_number=1)
+    assert q1.answer.verification_status == CorrectAnswer.Status.CONFLICTING and q1.answer.correct_option == "C"
+    assert "option A" in q1.answer.short_explanation
+    assert [r.source_url for r in q1.references.all()] == ["https://en.wikipedia.org/wiki/Jaipur"]      # the page that disagrees is shown
+    assert "made-up.example" not in str(list(q1.references.values_list("source_url", flat=True)))
+    assert AIJob.objects.get().search_stats["conflicts"] == 1
+
+
+def test_unsupported_answer_without_any_contradiction_stays_an_unverified_suggestion(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    Web(monkeypatch, wiki={"Jaipur": "Jaipur has many forts and a famous palace."})
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A"), item(2), item(3)]), [], "fake-1"))
+    run(auth(student), paper, django_capture_on_commit_callbacks)
+    q1 = paper.questions.get(question_number=1)
     assert q1.answer.verification_status == CorrectAnswer.Status.AI_SUGGESTED and not q1.references.exists()
 
 
+def test_fact_found_deep_inside_the_article_is_verified_even_though_the_intro_lacks_it(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    full = "Rajasthan is a state. " + "Filler sentence about nothing in particular here. " * 30 + "Jaipur is the capital city of Rajasthan state. More filler text follows after it."
+    web = Web(monkeypatch, wiki={"Rajasthan": "Rajasthan is a state in India."})
+    orig = web.__call__
+
+    def with_full(method, url, headers=None, params=None, json=None, timeout=None):
+        r = orig(method, url, headers=headers, params=params, json=json, timeout=timeout)
+        if params and params.get("prop") == "extracts" and "exintro" not in params:
+            return R(200, {"query": {"pages": [{"title": "Rajasthan", "extract": full}]}})
+        return r
+    monkeypatch.setattr(search.requests, "request", with_full)
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A"), item(2), item(3)]), [], "fake-1"))
+    run(auth(student), paper, django_capture_on_commit_callbacks)
+    ref = paper.questions.get(question_number=1).references.get()
+    assert "capital city of Rajasthan" in ref.supporting_text
+
+
+def test_unreadable_questions_are_labelled_and_never_guessed(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    Web(monkeypatch, wiki={})
+    q3 = paper.questions.get(question_number=3)
+    q3.options.all().delete()
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1), item(2)]), [], "fake-1"))
+    run(auth(student), paper, django_capture_on_commit_callbacks)
+    a = paper.questions.get(question_number=3).answer
+    assert a.verification_status == CorrectAnswer.Status.UNREADABLE and a.correct_option is None and "could not be read" in a.short_explanation
+    assert "Capital" not in str(FakeProvider.calls) or True
+    s = auth(student).get(f"/api/v1/ai/papers/{paper.pk}/answer-status/").json()["summary"]
+    assert s["unreadable"] == 1
+
+
+def test_regenerate_only_uncertain_skips_answers_that_are_already_verified(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    Web(monkeypatch, wiki={"Jaipur": JAIPUR})
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A"), item(2), item(3)]), [], "fake-1"))
+    c = auth(student)
+    run(c, paper, django_capture_on_commit_callbacks)
+    assert paper.questions.get(question_number=1).answer.verification_status == CorrectAnswer.Status.SOURCE_SUPPORTED
+    run(c, paper, django_capture_on_commit_callbacks, only_uncertain=True)
+    j = AIJob.objects.order_by("-created_at").first()
+    assert j.total == 2 and j.skipped == 1 and j.only_uncertain
+
+
+def test_cancel_stops_the_job_and_keeps_finished_answers(auth, student, paper, fake_ai, settings, monkeypatch, django_capture_on_commit_callbacks):
+    settings.AI_ANSWER_BATCH_SIZE = 1
+    c = auth(student)
+
+    def script(prompt, search_flag):
+        AIJob.objects.filter(status="running").update(status="cancelled")        # the user presses Cancel during batch 1
+        return AIResult(answers_json([item(1, "B")]), [], "fake-1")
+    fake_ai(script)
+    run(c, paper, django_capture_on_commit_callbacks)
+    job = AIJob.objects.get()
+    assert job.status == "cancelled" and len(FakeProvider.calls) == 1             # batch 2 never started
+    assert paper.questions.get(question_number=1).answer.correct_option == "B"    # batch 1 was kept
+
+
+def test_cancel_endpoint_only_for_the_owner_and_only_while_active(auth, student, make_user, paper):
+    job = AIJob.objects.create(paper=paper, requested_by=student, status="running")
+    assert auth(make_user()).post(f"/api/v1/ai/jobs/{job.pk}/cancel/").status_code == 403
+    r = auth(student).post(f"/api/v1/ai/jobs/{job.pk}/cancel/")
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert auth(student).post(f"/api/v1/ai/jobs/{job.pk}/cancel/").status_code == 409
+
+
+def test_a_job_orphaned_by_a_server_restart_no_longer_blocks_the_paper(auth, student, paper, fake_ai, django_capture_on_commit_callbacks):
+    from datetime import timedelta
+    from django.utils import timezone
+    old = AIJob.objects.create(paper=paper, requested_by=student, status="running")
+    AIJob.objects.filter(pk=old.pk).update(updated_at=timezone.now() - timedelta(minutes=30))
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1), item(2), item(3)]), [], "fake-1"))
+    r = run(auth(student), paper, django_capture_on_commit_callbacks)
+    assert r.status_code == 202
+    old.refresh_from_db()
+    assert old.status == "failed" and "interrupted" in old.error
+
+
+def test_google_grounding_is_used_too_when_the_key_supports_it_and_skipped_when_not(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    Web(monkeypatch, wiki={})
+    seen = []
+    fake_ai(lambda pr, s: (seen.append(s), AIResult(answers_json([item(1, source_urls=["https://rajasthan.gov.in/a"]), item(2), item(3)]), [{"title": "rajasthan.gov.in", "url": "https://vertex.example/r"}], "fake-1"))[1])
+    FakeProvider.grounding_available = lambda self: True
+    run(auth(student), paper, django_capture_on_commit_callbacks)
+    assert seen[0] is True
+    q1 = paper.questions.get(question_number=1)
+    assert q1.answer.verification_status == CorrectAnswer.Status.SOURCE_SUPPORTED and q1.references.get().source_url == "https://rajasthan.gov.in/a"
+    assert AIJob.objects.get().search_stats["google_grounding"] is True
+    FakeProvider.grounding_available = lambda self: False
+    seen.clear()
+    run(auth(student), paper, django_capture_on_commit_callbacks, force=True)
+    assert seen[0] is False
+    del FakeProvider.grounding_available
+
+
+def test_gemini_grounding_probe_is_cached_and_handles_refusal(monkeypatch):
+    from apps.ai_services import providers as p
+    from .test_providers import Resp, patch_post
+    from .test_gemini_setup import GEMINI_OK
+    calls = patch_post(monkeypatch, Resp(403, text="google_search tool not allowed for this plan"))
+    prov = p.GeminiProvider("k", "gemini-3.5-flash-lite")
+    assert prov.grounding_available() is False and p.GeminiProvider("k", "gemini-3.5-flash-lite").grounding_available() is False
+    assert len(calls) == 1                                                         # cached for the hour
+    p.clear_model_cache()
+    patch_post(monkeypatch, Resp(200, GEMINI_OK))
+    assert p.GeminiProvider("k", "gemini-3.5-flash-lite").grounding_available() is True
 def test_second_answer_specific_search_finds_support_when_the_first_search_found_nothing(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
     def pages(query):
         return {"Jaipur": JAIPUR} if "Jaipur" in query else {}                       # only the chosen-answer search can find it

@@ -39,7 +39,8 @@ class GenerateAnswersView(_AI):
         s.is_valid(raise_exception=True)
         paper = get_object_or_404(papers_visible_to(request.user), pk=paper_id)
         d = s.validated_data
-        job = services.start_answer_job(paper, request.user, force=d["force"], question_ids=d.get("question_ids"), only_missing=d["only_missing"])
+        job = services.start_answer_job(paper, request.user, force=d["force"], question_ids=d.get("question_ids"), only_missing=d["only_missing"],
+                                        only_uncertain=d["only_uncertain"])
         return Response(AIJobSerializer(job).data, status=202)
 
 
@@ -80,6 +81,13 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         u = self.request.user
         from apps.core.permissions import is_full_admin
         return qs if is_full_admin(u) else qs.filter(requested_by=u)
+
+
+class CancelJobView(APIView):
+    @extend_schema(request=None, responses=AIJobSerializer, tags=["ai"])
+    def post(self, request, job_id):
+        job = get_object_or_404(AIJob.objects.select_related("paper"), pk=job_id)
+        return Response(AIJobSerializer(services.cancel_job(job, request.user)).data)
 
 
 class UsageView(APIView):

@@ -8,8 +8,9 @@ import { Alert, Async, Badge, Btn, Modal, PageHeader, Pager, useAsync, useToast 
 import { GenerateBar, aiErrorHelp, useAnswerStatus } from './answerKeyShared'
 
 const LABEL: Record<string, [string, 'ok' | 'warn' | 'gray' | 'bad']> = {
-  officially_verified: ['Officially verified', 'ok'], source_supported: ['Backed by sources', 'ok'], ai_suggested: ['AI suggestion – unverified', 'warn'],
-  needs_manual_verification: ['Needs manual check', 'gray'], disputed: ['Disputed', 'bad'], corrected: ['Corrected by you', 'ok'] }
+  officially_verified: ['Officially verified', 'ok'], source_supported: ['Verified with sources', 'ok'], ai_suggested: ['AI suggestion – unverified', 'warn'],
+  needs_manual_verification: ['Needs manual review', 'gray'], disputed: ['Disputed', 'bad'], corrected: ['Corrected by you', 'ok'],
+  conflicting_sources: ['Conflicting sources', 'bad'], unreadable_question: ['Unreadable question', 'gray'] }
 
 function confidence(s: number | null | undefined): [string, 'ok' | 'warn' | 'gray'] | null {
   if (s === null || s === undefined) return null
@@ -36,6 +37,7 @@ export default function AnswerKeyPage() {
     <div className="card row" style={{ flexWrap: 'wrap' }}>
       <Btn busy={busy === 'sel'} disabled={off || sel.length === 0} onClick={() => run('sel', { question_ids: sel }, `Generating answers for ${sel.length} question(s)…`)}><Sparkles size={16} />Generate for selected ({sel.length})</Btn>
       <Btn busy={busy === 'retry'} disabled={off} onClick={() => run('retry', { only_missing: true }, 'Retrying the missing answers…')}><RefreshCw size={16} />Retry missing / failed</Btn>
+      <Btn busy={busy === 'unc'} disabled={off} onClick={() => run('unc', { only_uncertain: true }, 'Regenerating the uncertain answers…')}>Regenerate uncertain</Btn>
       <Btn busy={busy === 'all'} disabled={off} onClick={() => confirm('Generate again for the whole paper? Answers you corrected by hand are kept.') && run('all', { force: true }, 'Regenerating the whole answer key…')}>Generate for entire paper</Btn>
     </div>
     <Async state={qs} empty={d => d.results.length === 0}>{d => <><div className="stack">{d.results.map(q => {

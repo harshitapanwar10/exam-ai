@@ -238,6 +238,7 @@ TAVILY_API_KEY = "".join((env("TAVILY_API_KEY", "") or "").split()).strip("'\"")
 AI_TAVILY_MONTHLY_BUDGET = env_int("AI_TAVILY_MONTHLY_BUDGET", 900)                  # stop before the free 1,000 credits are used up
 AI_SEARCH_MAX_QUERIES_PER_JOB = env_int("AI_SEARCH_MAX_QUERIES_PER_JOB", 300)
 AI_SEARCH_CACHE_DAYS = env_int("AI_SEARCH_CACHE_DAYS", 7)
+AI_GOOGLE_GROUNDING = env_bool("AI_GOOGLE_GROUNDING", True)     # use Google Search grounding too when the key/model supports it (probed once per hour)
 OFFICIAL_ANSWER_DOMAINS = ["rpsc.rajasthan.gov.in", "rssb.rajasthan.gov.in", "rajasthan.gov.in", "ncert.nic.in"]
 
 # ---------------------------------------------------------------- exam engine / rankings

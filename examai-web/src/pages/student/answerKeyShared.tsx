@@ -43,17 +43,20 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
     <div className="row spread"><b><Sparkles size={16} style={{ verticalAlign: '-3px' }} /> Answer key</b>
       <span className="small muted">{s.with_answer} of {s.total} questions have an answer</span></div>
     {!st.ai.configured && <Alert kind="warn">AI answer generation is not set up on this server yet (the owner must add <code>AI_API_KEY</code> in Render). You can still type answers by hand and create tests.</Alert>}
-    {active && job && <><Bar value={job.progress_percent} /><div className="small muted">AI is working: {job.processed} of {job.total} questions done. This page updates by itself.</div></>}
+    {active && job && <><Bar value={job.progress_percent} /><div className="row spread"><div className="small muted">AI is researching and answering: {job.processed} of {job.total} questions done. This page updates by itself.</div>
+      <Btn className="sm" variant="danger" onClick={async () => { try { await api(`/ai/jobs/${job.id}/cancel/`, { method: 'POST' }); toast('Generation cancelled. Finished answers were kept.', 'ok'); await reload() } catch (e) { toast(errMsg(e), 'err') } }}>Cancel</Btn></div></>}
+    {!active && job?.status === 'cancelled' && <Alert kind="warn">Generation was cancelled. Press “Retry missing / failed” to resume where it stopped.</Alert>}
     {!active && job?.status === 'failed' && <Alert kind="err">{job.error || 'Answer generation failed.'}</Alert>}
     {!active && job?.status === 'completed' && job.error && <Alert kind="warn">{job.error}{job.failed_batches > 0 && ' Press “Retry missing / failed” to finish the rest.'}</Alert>}
     {!active && s.with_answer > 0 && <div className="small muted">Whole paper: {s.ai_suggested > 0 && <>{s.ai_suggested} AI-suggested (not verified) · </>}{s.source_supported > 0 && <>{s.source_supported} backed by sources · </>}
-      {s.verified_or_corrected > 0 && <>{s.verified_or_corrected} verified/corrected · </>}{s.needs_manual + s.no_answer > 0 && <>{s.needs_manual + s.no_answer} need a manual check</>}</div>}
+      {s.verified_or_corrected > 0 && <>{s.verified_or_corrected} verified/corrected · </>}{(s.conflicting ?? 0) > 0 && <>{s.conflicting} conflicting sources · </>}{(s.unreadable ?? 0) > 0 && <>{s.unreadable} unreadable · </>}{s.needs_manual + s.no_answer > 0 && <>{s.needs_manual + s.no_answer} need manual review</>}</div>}
     <div className="row" style={{ flexWrap: 'wrap' }}>
       <Btn variant="primary" busy={busy || active} disabled={!st.ai.configured || active} onClick={() => go(s.with_answer > 0 ? { only_missing: true } : {})}><Sparkles size={16} />Generate Answer Key with AI</Btn>
       {isAdmin && <Btn busy={busy} onClick={check}>Test AI connection</Btn>}
       {showLink && <Link className="btn" to={`/app/papers/${paperId}/answers`}><ListChecks size={16} />View &amp; edit answer key</Link>}
     </div>
     {test && <Alert kind={test.ok ? 'ok' : 'err'}>{test.message}</Alert>}
+    {(test as any)?.google_search && <Alert kind={(test as any).google_search.available ? 'ok' : 'info'}>{(test as any).google_search.message}</Alert>}
     {test?.search?.wikipedia?.enabled && <Alert kind={test.search.wikipedia.ok ? 'ok' : 'err'}>{test.search.wikipedia.message}</Alert>}
     {!active && job?.search_message && job.search_status !== 'off' && <Alert kind={job.search_status === 'ok' ? 'ok' : job.search_status === 'failed' ? 'err' : 'warn'}>{job.search_message}</Alert>}
     {st.ai.configured && <div className="small muted">{st.ai.internet_research
