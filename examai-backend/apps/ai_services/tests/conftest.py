@@ -29,6 +29,13 @@ def _no_real_network_and_fresh_model_cache(monkeypatch):
     """Tests must never reach Google: model-list GETs fail unless a test installs its own fake."""
     import requests
     providers.clear_model_cache()
+    from django.conf import settings as dj
+    from apps.ai_services import search
+    monkeypatch.setattr(dj, "AI_SEARCH_MODE", "grounding", raising=False)      # legacy behaviour for older tests; new tests opt in to "retrieval"
+
+    def refuse_search(*a, **k):
+        raise requests.ConnectionError("network disabled in tests")
+    monkeypatch.setattr(search.requests, "request", refuse_search)
 
     def refuse(*a, **k):
         raise requests.ConnectionError("network disabled in tests")

@@ -2,8 +2,9 @@
 
 Honesty rules enforced here (not in the prompt alone):
   * the model may answer null / needs_manual - that is stored as Needs Manual Verification, never guessed;
-  * an answer is 'Source Supported' only if the provider REPORTED search sources and the model cited a URL whose
-    domain is among them; otherwise it is 'AI Suggested';
+  * an answer is 'Source Supported' only if (a) the provider REPORTED search sources and the model cited a URL whose
+    domain is among them, or (b) EXAMAI's own search retrieved a document and the model's quote REALLY occurs in that
+    document's text (checked here, character-normalised); otherwise it is 'AI Suggested';
   * nothing produced here can become 'Officially Verified' (humans only);
   * model confidence is stored but never used to upgrade a status;
   * human-verified / corrected / disputed / key-supplied answers are not overwritten unless force=True.
@@ -21,7 +22,7 @@ from apps.questions.models import AnswerHistory, CorrectAnswer, Question
 from apps.questions.services import add_reference, apply_answer, domain_of
 from apps.subjects.models import Subject, Topic
 
-from . import providers
+from . import providers, search
 from .client import call_json
 from .models import AIJob
 
@@ -48,8 +49,41 @@ def question_payload(i: int, q: Question) -> dict:
             "options": {o.label: {"en": o.text_en, "hi": o.text_hi} for o in q.options.all()}}
 
 
-def build_prompt(batch) -> str:
-    return "Answer these questions.\n" + json.dumps([question_payload(i, q) for i, q in batch], ensure_ascii=False)
+EVIDENCE_RULES = """
+Some questions include "evidence": web-search snippets [{"id","title","url","text"}] retrieved for that question (Wikipedia, and \
+official / NCERT pages when available). Evidence can be irrelevant or wrong. Rules:
+- Use evidence only if it really answers the question. If you rely on it, set "evidence_quote" to ONE exact, verbatim sentence or \
+phrase (15-300 characters, copied character for character) from an evidence "text" that supports your answer, and put that \
+evidence "url" in "source_urls".
+- NEVER write a quote that is not literally in the evidence and NEVER cite a url that is not in the evidence. If the evidence does \
+not support your answer, leave "evidence_quote" empty and "source_urls" empty; the answer is then shown as an unverified AI suggestion.
+- If the evidence contradicts what you know, or facts may have changed (current affairs), set needs_manual to true.
+Add "evidence_quote":"" to every answer object."""
+
+
+def question_payload_with_evidence(i, q, evidence):
+    d = question_payload(i, q)
+    if evidence:
+        d["evidence"] = [{"id": e["id"], "title": e["title"], "url": e["url"], "text": e["text"]} for e in evidence]
+    return d
+
+
+def build_prompt(batch, evidence=None) -> str:
+    if evidence is None:
+        return "Answer these questions.\n" + json.dumps([question_payload(i, q) for i, q in batch], ensure_ascii=False)
+    return "Answer these questions.\n" + json.dumps([question_payload_with_evidence(i, q, evidence.get(i)) for i, q in batch], ensure_ascii=False)
+
+
+def search_strategy(provider) -> str:
+    """retrieval = EXAMAI searches and supplies evidence | grounding = the provider's own web search | none."""
+    from django.conf import settings
+    if not settings.AI_WEB_SEARCH or settings.AI_SEARCH_MODE == "off":
+        return "none"
+    if settings.AI_SEARCH_MODE == "grounding":
+        return "grounding" if provider.supports_sources else "none"
+    if settings.AI_SEARCH_MODE == "retrieval":
+        return "retrieval"
+    return "grounding" if provider.name == "anthropic" else "retrieval"      # auto
 
 
 def validate_answers(data, batch) -> dict:
@@ -81,6 +115,7 @@ def validate_answers(data, batch) -> dict:
             "explanation_hi": str(item.get("explanation_hi") or "")[:4000],
             "short": str(item.get("short_explanation") or "")[:500],
             "urls": [u for u in (item.get("source_urls") or []) if isinstance(u, str)][:5],
+            "quote": str(item.get("evidence_quote") or "")[:400],
             "subject": item.get("subject") if isinstance(item.get("subject"), str) else None,
             "topic": item.get("topic") if isinstance(item.get("topic"), str) else None,
             "difficulty": diff,
@@ -106,6 +141,14 @@ def grounded_references(urls, provider_sources) -> list[dict]:
         if p.scheme in ("http", "https") and p.hostname and p.hostname.lower() in allowed:
             refs.append({"url": u, "title": title_by_domain.get(p.hostname.lower()) or p.hostname})
     return refs
+
+
+def verified_evidence_references(quote, docs, max_refs=2) -> list[dict]:
+    """References from OUR OWN search results: a document counts only if the model's quote literally occurs in its text."""
+    q = search.norm(quote)
+    if len(q) < 15 or not docs:
+        return []
+    return [{"url": d["url"], "title": d["title"]} for d in docs if q in search.norm(d["text"])][:max_refs]
 
 
 # ------------------------------------------------------------------ persistence of one batch
@@ -136,7 +179,7 @@ def _map_taxonomy(q, a, paper):
 
 
 @transaction.atomic
-def store_answer(q, a, provider_name, model, sources, paper=None) -> str:
+def store_answer(q, a, provider_name, model, sources, paper=None, evidence=None) -> str:
     """Returns the outcome bucket: source_supported | ai_suggested | needs_manual."""
     _map_taxonomy(q, a, paper)
     generated_by = f"{provider_name}:{model}"
@@ -145,7 +188,8 @@ def store_answer(q, a, provider_name, model, sources, paper=None) -> str:
                      generated_by=generated_by, confidence=a["confidence"], reason="AI could not answer with certainty",
                      explanation=_explanation(q, a), short_explanation=a["short"])
         return "needs_manual"
-    refs = grounded_references(a["urls"], sources)
+    refs = verified_evidence_references(a.get("quote", ""), evidence) if evidence is not None else grounded_references(a["urls"], sources)
+    q.references.filter(added_by__isnull=True).delete()        # a regenerated answer replaces the previous AI references
     status = Status.SOURCE_SUPPORTED if refs else Status.AI_SUGGESTED
     for r in refs:
         add_reference(q, title=r["title"], url=r["url"])        # classification/official flag computed from the domain
@@ -200,12 +244,16 @@ def run_job(job_id) -> AIJob:
     job.save(update_fields=["total", "skipped", "provider", "model", "updated_at"])
     size = max(1, settings.AI_ANSWER_BATCH_SIZE)
     last_error = ""
+    strategy = search_strategy(provider)
+    retriever = search.Retriever(job) if strategy == "retrieval" else None
+    system_prompt = SYSTEM_PROMPT + (EVIDENCE_RULES if retriever else "")
     for start in range(0, len(todo), size):
         chunk = todo[start:start + size]
         batch = list(enumerate(chunk, 1))
+        evidence = {i: retriever.evidence_for(q) for i, q in batch} if retriever else None
         try:
-            data, result = call_json(feature="paper_answers", system=SYSTEM_PROMPT, prompt=build_prompt(batch),
-                                     user=job.requested_by, search=settings.AI_WEB_SEARCH and provider.supports_sources,
+            data, result = call_json(feature="paper_answers", system=system_prompt, prompt=build_prompt(batch, evidence),
+                                     user=job.requested_by, search=(strategy == "grounding" and provider.supports_sources),
                                      paper=paper, job=job, provider=provider)
             cleaned = validate_answers(data, batch)
             if result.model:
@@ -225,16 +273,26 @@ def run_job(job_id) -> AIJob:
         for i, q in batch:
             a = cleaned.get(i) or {"answer": None, "confidence": None, "explanation_en": "", "explanation_hi": "",
                                    "short": "", "urls": [], "subject": None, "topic": None, "difficulty": None}
-            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper)
+            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper,
+                                  evidence=(evidence.get(i) or []) if evidence is not None else None)
             setattr(job, bucket, getattr(job, bucket) + 1)
             job.processed += 1
         job.save()
     if todo and job.processed == 0:
         return _finish(job, AIJob.Status.FAILED, last_error or "No batch could be processed.")
     note = last_error if job.failed_batches else ""
-    if provider.search_disabled and settings.AI_WEB_SEARCH:
-        note = (note + " " if note else "") + ("Internet search was not available with this AI key/plan, so these answers are AI suggestions "
-                                               "without source links. Please double-check them.")
+    extra = ""
+    if retriever and job.processed:
+        extra = (f"{job.source_supported} of {job.processed} answers are backed by a source link found by online search; the others are "
+                 f"AI suggestions without sources, so please double-check them.") if job.source_supported < job.processed else ""
+        if retriever.disabled_reason:
+            extra += f" Online search was paused ({retriever.disabled_reason})."
+    elif strategy == "grounding" and provider.search_disabled:
+        extra = ("Internet search was not available with this AI key/plan, so these answers are AI suggestions "
+                 "without source links. Please double-check them.")
+    elif strategy == "none" and job.processed:
+        extra = "Internet search is switched off, so these answers are AI suggestions without source links. Please double-check them."
+    note = (note + " " if note and extra else note) + extra
     return _finish(job, AIJob.Status.COMPLETED, note)
 
 

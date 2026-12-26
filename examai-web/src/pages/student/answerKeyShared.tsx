@@ -55,6 +55,8 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
       {showLink && <Link className="btn" to={`/app/papers/${paperId}/answers`}><ListChecks size={16} />View &amp; edit answer key</Link>}
     </div>
     {test && <Alert kind={test.ok ? 'ok' : 'err'}>{test.message}</Alert>}
-    {st.ai.configured && <div className="small muted">{st.ai.internet_research ? `Uses ${st.ai.provider} with internet search; sources are shown only when the search really returned them.` : `Uses ${st.ai.provider} without internet search, so answers are marked “AI suggestion” and are not source-verified.`} Always check answers marked uncertain.</div>}
+    {st.ai.configured && <div className="small muted">{st.ai.internet_research
+      ? `Uses ${st.ai.provider}. Before answering, EXAMAI searches online (${(st.ai.search?.sources ?? []).join(', ')}) and shows a source link only when the answer is backed by a page it really found.`
+      : `Uses ${st.ai.provider} without internet search, so answers are marked “AI suggestion – unverified”.`} Always check answers marked uncertain.</div>}
   </div>
 }

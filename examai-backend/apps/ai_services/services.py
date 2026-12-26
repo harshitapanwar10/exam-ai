@@ -39,15 +39,32 @@ def start_answer_job(paper, user, *, force=False, question_ids=None, only_missin
     return job
 
 
+def search_info(p=None) -> dict:
+    """Which online-evidence method is active (no key, no network)."""
+    from django.conf import settings
+    from .engine import search_strategy
+    strategy = search_strategy(p) if p is not None else "none"
+    sources = []
+    if strategy == "retrieval":
+        if settings.AI_SEARCH_WIKIPEDIA:
+            sources.append("Wikipedia")
+        if settings.TAVILY_API_KEY:
+            sources.append("Tavily web search")
+    elif strategy == "grounding":
+        sources.append(f"{p.name} web search")
+    return {"strategy": strategy, "sources": sources}
+
+
 def ai_status() -> dict:
     """What the website may know about the AI set-up (never the key)."""
-    from django.conf import settings
     try:
         p = providers.get_provider()
+        info = search_info(p)
         return {"configured": True, "provider": p.name, "model": providers.model_label(p),
-                "internet_research": bool(settings.AI_WEB_SEARCH and p.supports_sources)}
+                "internet_research": bool(info["sources"]), "search": info}
     except providers.AIConfigurationError:
-        return {"configured": False, "provider": None, "model": None, "internet_research": False}
+        return {"configured": False, "provider": None, "model": None, "internet_research": False,
+                "search": {"strategy": "none", "sources": []}}
 
 
 def paper_answer_summary(paper) -> dict:

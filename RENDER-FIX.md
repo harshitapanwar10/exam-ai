@@ -217,3 +217,23 @@ Click **Save Changes**. Render restarts the service by itself (or use **Manual D
 **About source links.** With search available, Gemini reports the websites it searched. EXAMAI keeps a link the AI cites only if its website was among them, so the website is genuine, but the exact page path is written by the AI and is not guaranteed. Without search, answers have no links.
 
 **Which service to redeploy:** only **exam-ai-ocr** (the backend). The website (Static Site) needs a redeploy only because of the new buttons in this update.
+
+## H. Online sources for the AI answer key (free)
+
+**Why you saw "Internet search was not available…":** Gemini's built-in Google Search is **not included in the free tier of current Gemini 3.x models** (the older 2.5 models had a free allowance, but Google serves them only to older projects). Your key is on a newer model, so Google refuses the search tool. That is a Google plan limit, not a bug.
+
+**What EXAMAI does now (no payment, no card):** before the AI answers, EXAMAI searches online itself and gives the AI the snippets as *evidence*:
+| Source | Cost | Needs a key? | Notes |
+|---|---|---|---|
+| **Wikipedia** (English and Hindi, Wikimedia API) | free | no | on by default; general GK, history, geography, polity, science. Text is CC BY-SA, so the link is always shown. Not an official source. |
+| **Tavily** (optional) | free plan: **1,000 credits per month, no credit card** (a limited free plan, not unlimited) | yes: `TAVILY_API_KEY` | web search; government (`gov.in`, `nic.in`), NCERT and Rajasthan pages are ranked first. EXAMAI stops at 900 searches a month (`AI_TAVILY_MONTHLY_BUDGET`) so you are never pushed to a paid plan. About 1 credit per question. |
+
+Not used: Google Custom Search (closing 1 Jan 2027, closed to new users), Brave (asks for a card), scraping DuckDuckGo/Google (against their terms).
+
+**How a link gets shown.** The AI must copy one exact sentence from the evidence ("evidence quote"). EXAMAI checks that this sentence really occurs in the page it found. Only then is the answer marked **Backed by sources** with that page's link. Otherwise the answer is **AI suggestion – unverified** with no link. Links are never typed in by the AI or by us. Search results are cached for 7 days, failures never stop the job, and repeated failures pause searching for that job.
+
+**Honest limits.** Wikipedia cannot answer everything (current affairs, exact Rajasthan government schemes, recent notifications). Without Tavily there is no search of official government sites; with it, results depend on what Tavily finds. A source link means a page containing the supporting sentence was found; it is still not an official answer key. Always check answers for important exams.
+
+**Optional Tavily setup.** Create a free account at tavily.com (no card), copy the API key, then Render → `exam-ai-ocr` → Environment → add `TAVILY_API_KEY` → Save. Skip this if you only want Wikipedia. Redeploy **exam-ai-ocr** after adding it.
+
+**Other settings (all optional):** `AI_SEARCH_MODE` (`auto`; `off` switches searching off; `grounding` uses only the provider's own search), `AI_SEARCH_WIKIPEDIA` (`True`), `AI_SEARCH_CACHE_DAYS` (7).

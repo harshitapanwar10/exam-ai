@@ -230,6 +230,14 @@ AI_DAILY_LIMITS = {                                        # per user, per featu
 }
 AI_PAPER_ANSWER_LIMIT_PER_DAY = env_int("AI_PAPER_ANSWER_LIMIT_PER_DAY", 30)   # answer jobs per user per 24h (every click counts); the provider's own free quota is the real cap
 AI_ANSWER_BATCH_SIZE = env_int("AI_ANSWER_BATCH_SIZE", 5)
+# ---- free online evidence for answers (see apps/ai_services/search.py)
+# auto = we search ourselves (Wikipedia, plus Tavily if a key is set) and give the snippets to the model; Claude keeps its own web search.
+AI_SEARCH_MODE = (env("AI_SEARCH_MODE", "auto") or "auto").strip().lower()          # auto | retrieval | grounding | off
+AI_SEARCH_WIKIPEDIA = env_bool("AI_SEARCH_WIKIPEDIA", True)                          # free, no key, no card
+TAVILY_API_KEY = "".join((env("TAVILY_API_KEY", "") or "").split()).strip("'\"")     # OPTIONAL: Tavily free plan (1,000 credits/month, no card)
+AI_TAVILY_MONTHLY_BUDGET = env_int("AI_TAVILY_MONTHLY_BUDGET", 900)                  # stop before the free 1,000 credits are used up
+AI_SEARCH_MAX_QUERIES_PER_JOB = env_int("AI_SEARCH_MAX_QUERIES_PER_JOB", 300)
+AI_SEARCH_CACHE_DAYS = env_int("AI_SEARCH_CACHE_DAYS", 7)
 OFFICIAL_ANSWER_DOMAINS = ["rpsc.rajasthan.gov.in", "rssb.rajasthan.gov.in", "rajasthan.gov.in", "ncert.nic.in"]
 
 # ---------------------------------------------------------------- exam engine / rankings

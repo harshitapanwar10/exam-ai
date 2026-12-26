@@ -112,6 +112,8 @@ envVarGroups:
         sync: false
       - key: AI_API_KEY                  # Google AI Studio key (free tier has limits) - paste it in Render only
         sync: false
+      - key: TAVILY_API_KEY               # OPTIONAL (free plan, no card): adds official/NCERT web results. Leave empty to use Wikipedia only.
+        sync: false
       - key: BOOTSTRAP_ADMIN_USERNAME
         sync: false
       - key: BOOTSTRAP_ADMIN_PASSWORD

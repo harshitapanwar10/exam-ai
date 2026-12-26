@@ -77,7 +77,7 @@ def test_status_endpoint_reports_ai_set_up_counts_and_latest_job(auth, student, 
 
 def test_status_says_not_configured_without_an_api_key(auth, student, paper, settings):
     settings.AI_API_KEY = ""
-    assert auth(student).get("/api/v1/ai/status/").json() == {"configured": False, "provider": None, "model": None, "internet_research": False}
+    assert auth(student).get("/api/v1/ai/status/").json() == {"configured": False, "provider": None, "model": None, "internet_research": False, "search": {"strategy": "none", "sources": []}}
     r = auth(student).post(GEN(paper.pk), {}, format="json")
     assert r.status_code == 503 and r.json()["error"]["code"] == "ai_not_configured"
 
