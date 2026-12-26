@@ -36,6 +36,7 @@ Rules you MUST follow:
 depends on a missing figure, or the facts may have changed, set "answer" to null and "needs_manual" to true. Never guess.
 - Prefer official sources (rpsc.rajasthan.gov.in, rssb.rajasthan.gov.in, official notifications, NCERT, Rajasthan government \
 educational resources). When you used a source, list its full URL in "source_urls". Never invent URLs.
+- When you set needs_manual, put the reason in "short_explanation" (for example "options unreadable", "needs current data").
 - "confidence" is your own certainty from 0 to 1. It is not proof of correctness.
 - Keep explanations short and factual. Provide explanation_en and, when the question has Hindi text, explanation_hi.
 - "subject"/"topic": a short name or null. "difficulty": easy|medium|hard|null.
@@ -57,6 +58,7 @@ phrase (15-300 characters, copied character for character) from an evidence "tex
 evidence "url" in "source_urls".
 - NEVER write a quote that is not literally in the evidence and NEVER cite a url that is not in the evidence. If the evidence does \
 not support your answer, leave "evidence_quote" empty and "source_urls" empty; the answer is then shown as an unverified AI suggestion.
+- Missing or irrelevant evidence is NOT a reason for needs_manual: ignore it and answer from your own knowledge if you are sure.
 - If the evidence contradicts what you know, or facts may have changed (current affairs), set needs_manual to true.
 Add "evidence_quote":"" to every answer object."""
 
@@ -143,14 +145,6 @@ def grounded_references(urls, provider_sources) -> list[dict]:
     return refs
 
 
-def verified_evidence_references(quote, docs, max_refs=2) -> list[dict]:
-    """References from OUR OWN search results: a document counts only if the model's quote literally occurs in its text."""
-    q = search.norm(quote)
-    if len(q) < 15 or not docs:
-        return []
-    return [{"url": d["url"], "title": d["title"]} for d in docs if q in search.norm(d["text"])][:max_refs]
-
-
 # ------------------------------------------------------------------ persistence of one batch
 def _explanation(q, a) -> str:
     en, hi = a["explanation_en"].strip(), a["explanation_hi"].strip()
@@ -179,7 +173,7 @@ def _map_taxonomy(q, a, paper):
 
 
 @transaction.atomic
-def store_answer(q, a, provider_name, model, sources, paper=None, evidence=None) -> str:
+def store_answer(q, a, provider_name, model, sources, paper=None, support=None) -> str:
     """Returns the outcome bucket: source_supported | ai_suggested | needs_manual."""
     _map_taxonomy(q, a, paper)
     generated_by = f"{provider_name}:{model}"
@@ -188,11 +182,11 @@ def store_answer(q, a, provider_name, model, sources, paper=None, evidence=None)
                      generated_by=generated_by, confidence=a["confidence"], reason="AI could not answer with certainty",
                      explanation=_explanation(q, a), short_explanation=a["short"])
         return "needs_manual"
-    refs = verified_evidence_references(a.get("quote", ""), evidence) if evidence is not None else grounded_references(a["urls"], sources)
+    refs = support if support is not None else grounded_references(a["urls"], sources)
     q.references.filter(added_by__isnull=True).delete()        # a regenerated answer replaces the previous AI references
     status = Status.SOURCE_SUPPORTED if refs else Status.AI_SUGGESTED
     for r in refs:
-        add_reference(q, title=r["title"], url=r["url"])        # classification/official flag computed from the domain
+        add_reference(q, title=r["title"], url=r["url"], supporting_text=r.get("sentence", ""))        # classification/official flag computed from the domain
     apply_answer(q, option=a["answer"], status=status, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
                  generated_by=generated_by, confidence=a["confidence"], reason="AI generated",
                  explanation=_explanation(q, a), short_explanation=a["short"])
@@ -273,20 +267,31 @@ def run_job(job_id) -> AIJob:
         for i, q in batch:
             a = cleaned.get(i) or {"answer": None, "confidence": None, "explanation_en": "", "explanation_hi": "",
                                    "short": "", "urls": [], "subject": None, "topic": None, "difficulty": None}
-            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper,
-                                  evidence=(evidence.get(i) or []) if evidence is not None else None)
+            support = None
+            if retriever is not None:
+                support = []
+                if a["answer"]:
+                    support = search.find_support(q, a["answer"], evidence.get(i) or [], a.get("quote", ""))
+                    if not support:                       # second, answer-specific search (free Wikipedia only)
+                        opt = next((o for o in q.options.all() if o.label == a["answer"]), None)
+                        txt = ((opt.text_en or opt.text_hi) if (q.text_en or "").strip() else (opt.text_hi or opt.text_en)) if opt else ""
+                        support = search.find_support(q, a["answer"], retriever.verification_docs(q, txt))
+                    retriever.supported += bool(support)
+            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper, support=support)
             setattr(job, bucket, getattr(job, bucket) + 1)
             job.processed += 1
+        if retriever:
+            job.search_stats = retriever.summary()               # live progress of the search diagnostics
         job.save()
+    if retriever:
+        job.search_stats = retriever.summary()
     if todo and job.processed == 0:
         return _finish(job, AIJob.Status.FAILED, last_error or "No batch could be processed.")
     note = last_error if job.failed_batches else ""
     extra = ""
     if retriever and job.processed:
-        extra = (f"{job.source_supported} of {job.processed} answers are backed by a source link found by online search; the others are "
-                 f"AI suggestions without sources, so please double-check them.") if job.source_supported < job.processed else ""
-        if retriever.disabled_reason:
-            extra += f" Online search was paused ({retriever.disabled_reason})."
+        extra = (f"In this run, {job.source_supported} of {job.processed} answers have a verified source link; the others are AI "
+                 f"suggestions without sources, so please double-check them.") if job.source_supported < job.processed else ""
     elif strategy == "grounding" and provider.search_disabled:
         extra = ("Internet search was not available with this AI key/plan, so these answers are AI suggestions "
                  "without source links. Please double-check them.")

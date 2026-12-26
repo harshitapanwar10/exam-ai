@@ -138,6 +138,7 @@ class AnswerReference(TimeStampedModel):
     source_url = models.URLField(max_length=1000, blank=True)
     source_domain = models.CharField(max_length=200, blank=True)
     source_type = models.CharField(max_length=20, choices=SourceType.choices, default=SourceType.OTHER)
+    supporting_text = models.TextField(blank=True)       # the sentence of the page that mentions the answer (shown to the student)
     is_official = models.BooleanField(default=False)
     verification_date = models.DateTimeField(null=True, blank=True)
     added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")

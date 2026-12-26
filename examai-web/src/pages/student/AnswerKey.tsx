@@ -48,7 +48,7 @@ export default function AnswerKeyPage() {
         <div className="qtext" style={{ fontSize: '1rem', margin: '.4rem 0' }}>{pick(q)}</div>
         <div className="stack-sm">{q.options.map(o => <div key={o.label} className="small" style={{ fontWeight: a?.correct_option === o.label ? 700 : 400, color: a?.correct_option === o.label ? 'var(--ok)' : undefined }}>{o.label}. {pick(o)}{a?.correct_option === o.label ? ' ✓' : ''}</div>)}</div>
         {(a?.short_explanation || a?.explanation) && <div className="small" style={{ marginTop: '.5rem' }}><b>Why:</b> {a.short_explanation || a.explanation}</div>}
-        {refs.length > 0 ? <div className="small" style={{ marginTop: '.3rem' }}><b>Sources:</b> {refs.map(r => <span key={r.id}><a href={r.source_url} target="_blank" rel="noopener noreferrer">{r.source_title || r.source_domain}</a>{r.is_official && ' (official)'}{' '}</span>)}</div>
+        {refs.length > 0 ? <div className="small" style={{ marginTop: '.3rem' }}><b>Sources:</b> {refs.map(r => <div key={r.id}><a href={r.source_url} target="_blank" rel="noopener noreferrer">{r.source_title || r.source_domain}</a>{r.is_official && ' (official)'}{r.supporting_text && <div className="muted" style={{ fontStyle: 'italic' }}>“{r.supporting_text}”</div>}</div>)}</div>
           : a?.correct_option && <div className="small muted" style={{ marginTop: '.3rem' }}>No source link — this is the AI's own reasoning, please double-check.</div>}
       </div>})}</div><Pager page={page} count={d.count} size={20} onPage={setPage} /></>}</Async>
     {edit && <Correct q={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); qs.reload(); ak.reload() }} />}

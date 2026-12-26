@@ -11,13 +11,48 @@ from apps.test_series.models import TestSeries
 LANG = serializers.ChoiceField(choices=TestSeries.Language.choices, default="both")
 
 
+def describe_search(job) -> tuple[str, str]:
+    """(status, plain-language message) for the answer-key page. status: off | ok | partial | failed | none."""
+    st = job.search_stats or {}
+    if not st:
+        return "off", ""
+    by = st.get("by_source") or {}
+    req = sum(v.get("requests", 0) for v in by.values())
+    failed = sum(v.get("failed", 0) for v in by.values())
+    errors = {}
+    for v in by.values():
+        for k, n in (v.get("errors") or {}).items():
+            errors[k] = errors.get(k, 0) + n
+    why = ", ".join(f"{k} x{n}" for k, n in sorted(errors.items(), key=lambda kv: -kv[1])[:3])
+    names = " + ".join(n.capitalize() for n in st.get("sources", [])) or "online search"
+    if req + sum(v.get("cached", 0) for v in by.values()) == 0 and failed == 0:
+        return "none", f"Online search ({names}) was not used in this run."
+    if failed and not (req - failed > 0 or any(v.get("cached", 0) for v in by.values())):
+        return "failed", f"Online search FAILED: {names} could not be reached ({why or 'unknown error'}). Answers are unverified AI suggestions."
+    base = (f"Online search ({names}) worked: pages were found for {st.get('with_evidence', 0)} of {st.get('questions', 0)} questions, "
+            f"and {st.get('supported', 0)} answers have a verified source.")
+    if failed:
+        return "partial", base + f" {failed} search request(s) failed ({why})."
+    if st.get("paused"):
+        return "partial", base + f" Searching was paused: {st['paused']}."
+    return "ok", base
+
+
 class AIJobSerializer(serializers.ModelSerializer):
     progress_percent = serializers.SerializerMethodField()
+    search_status = serializers.SerializerMethodField()
+    search_message = serializers.SerializerMethodField()
+
+    def get_search_status(self, job) -> str:
+        return describe_search(job)[0]
+
+    def get_search_message(self, job) -> str:
+        return describe_search(job)[1]
 
     class Meta:
         model = AIJob
         fields = ["id", "paper", "status", "force", "total", "processed", "source_supported", "ai_suggested", "needs_manual",
-                  "skipped", "failed_batches", "only_missing", "question_ids", "provider", "model", "error", "progress_percent", "started_at", "finished_at",
+                  "skipped", "failed_batches", "only_missing", "question_ids", "provider", "model", "error", "progress_percent", "search_stats", "search_status", "search_message", "started_at", "finished_at",
                   "created_at"]
         read_only_fields = fields
 

@@ -56,6 +56,7 @@ class AIJob(TimeStampedModel):
     failed_batches = models.PositiveIntegerField(default=0)
     provider = models.CharField(max_length=20, blank=True)
     model = models.CharField(max_length=80, blank=True)
+    search_stats = models.JSONField(default=dict, blank=True)      # what the online search did (no secrets): see search.Retriever.summary
     error = models.TextField(blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)

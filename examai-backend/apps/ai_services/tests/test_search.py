@@ -26,8 +26,9 @@ class Web:
             return R(self.status, {})
         if "wikipedia.org" in url:
             if params.get("list") == "search":
-                return R(200, {"query": {"search": [{"title": t, "snippet": f'<span class="searchmatch">{t}</span> &amp; more'} for t in self.wiki]}})
-            return R(200, {"query": {"pages": [{"title": t, "extract": self.wiki[t]} for t in params["titles"].split("|")]}})
+                self._pages = self.wiki(params["srsearch"]) if callable(self.wiki) else self.wiki
+                return R(200, {"query": {"search": [{"title": t, "snippet": f'<span class="searchmatch">{t}</span> &amp; more'} for t in self._pages]}})
+            return R(200, {"query": {"pages": [{"title": t, "extract": self._pages[t]} for t in params["titles"].split("|")]}})
         if "tavily" in url:
             return R(200, {"results": self.tavily or []})
         raise AssertionError(url)
@@ -134,49 +135,122 @@ def test_retriever_off_when_nothing_is_enabled(settings, paper):
     assert search.Retriever().evidence_for(paper.questions.first()) == []
 
 
+# ---------------------------------------------------------------- does a page really support the chosen option?
+def set_options(q, texts):
+    for o in q.options.all():
+        o.text_en = texts["ABCD".index(o.label)]
+        o.save()
+    return q
+
+
+def q_with(paper, n, texts):
+    return set_options(paper.questions.get(question_number=n), texts)
+
+
+CITIES = ["Jaipur", "Jodhpur", "Udaipur", "Kota"]
+
+
+def test_find_support_accepts_only_a_sentence_with_the_chosen_option_and_question_words(paper):
+    q = q_with(paper, 1, CITIES)
+    doc = {"title": "Jaipur - Wikipedia", "url": "https://en.wikipedia.org/wiki/Jaipur", "text": JAIPUR + " It is known as the Pink City."}
+    hit = search.find_support(q, "A", [doc])
+    assert hit and hit[0]["url"] == doc["url"] and "capital and largest city" in hit[0]["sentence"]
+    assert search.find_support(q, "B", [doc]) == []                                 # page names Jaipur, not Jodhpur: no support for B
+    assert search.find_support(q, "A", [{**doc, "text": "Jaipur has many forts."}]) == []     # option present, question words absent
+
+
+def test_find_support_rejects_sentences_that_mention_several_options(paper):
+    q = q_with(paper, 1, CITIES)
+    doc = {"title": "t", "url": "https://x.example/a", "text": "Cities such as Jaipur, Jodhpur and Udaipur are in Rajasthan, whose capital is Jaipur."}
+    assert search.find_support(q, "A", [doc]) == []                                 # proves nothing about which one is the capital
+
+
+def test_find_support_works_for_hindi_options(paper):
+    q = paper.questions.get(question_number=1)
+    q.text_en, q.text_hi = "", "राजस्थान की राजधानी कौन सी है?"
+    q.save()
+    for o, t in zip(q.options.all(), ["जयपुर", "जोधपुर", "उदयपुर", "कोटा"]):
+        o.text_en, o.text_hi = "", t
+        o.save()
+    doc = {"title": "जयपुर", "url": "https://hi.wikipedia.org/wiki/जयपुर", "text": "जयपुर भारत के राजस्थान राज्य की राजधानी है। यह गुलाबी शहर कहलाता है।"}
+    assert search.find_support(q, "A", [doc])[0]["url"].startswith("https://hi.wikipedia.org")
+
+
+def test_a_quote_written_by_the_ai_cannot_create_support_by_itself(paper):
+    q = q_with(paper, 1, CITIES)
+    doc = {"title": "t", "url": "https://x.example/a", "text": JAIPUR}
+    assert search.find_support(q, "C", [doc], quote="Udaipur is the capital of Rajasthan") == []
+
+
 # ---------------------------------------------------------------- the whole job
 def run(c, paper, cap, **body):
     return post(c, paper, cap, **body)
 
 
-def test_answer_backed_by_a_verbatim_quote_gets_a_real_link_and_source_supported(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+def test_answer_supported_by_a_page_sentence_gets_a_real_link_and_the_sentence(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
     Web(monkeypatch, wiki={"Jaipur": JAIPUR})
-    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A", evidence_quote="capital and largest city of the Indian state of Rajasthan",
-                                                      source_urls=["https://en.wikipedia.org/wiki/Jaipur"]), item(2), item(3)]), [], "fake-1"))
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A"), item(2), item(3)]), [], "fake-1"))
     run(auth(student), paper, django_capture_on_commit_callbacks)
     q1 = paper.questions.get(question_number=1)
     assert q1.answer.verification_status == CorrectAnswer.Status.SOURCE_SUPPORTED
-    assert [r.source_url for r in q1.references.all()] == ["https://en.wikipedia.org/wiki/Jaipur"]
+    ref = q1.references.get()
+    assert ref.source_url == "https://en.wikipedia.org/wiki/Jaipur" and "capital and largest city" in ref.supporting_text
     assert paper.questions.get(question_number=2).answer.verification_status == CorrectAnswer.Status.AI_SUGGESTED
-    assert not paper.questions.get(question_number=2).references.exists()
     first = FakeProvider.calls[0]
-    assert first["search"] is False                                                  # no (unavailable) Gemini grounding attempt
-    assert JAIPUR in first["prompt"] and "evidence_quote" in first["system"]        # evidence really reached the model
+    assert first["search"] is False and JAIPUR in first["prompt"] and "evidence_quote" in first["system"]
+    j = auth(student).get(f"/api/v1/papers/{paper.pk}/questions/").json()
+    refs = [r for x in j["results"] for r in x["references"]]
+    assert refs and refs[0]["supporting_text"]                                       # the API exposes the supporting sentence
 
 
-def test_invented_quote_or_invented_url_never_becomes_a_source(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+def test_wrong_answer_option_gets_no_source_even_if_the_ai_claims_one(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
     Web(monkeypatch, wiki={"Jaipur": JAIPUR})
-    fake_ai(lambda pr, s: AIResult(answers_json([
-        item(1, "A", evidence_quote="Jaipur was founded by aliens in 1900", source_urls=["https://en.wikipedia.org/wiki/Jaipur"]),
-        item(2, "B", evidence_quote="", source_urls=["https://made-up.example/page"]),
-        item(3, "C", evidence_quote="short", source_urls=[])]), [], "fake-1"))
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "C", evidence_quote="Jaipur is the capital and largest city of the Indian state of Rajasthan",
+                                                      source_urls=["https://en.wikipedia.org/wiki/Jaipur", "https://made-up.example/x"]), item(2), item(3)]), [], "fake-1"))
     run(auth(student), paper, django_capture_on_commit_callbacks)
-    for q in paper.questions.all():
-        assert q.answer.verification_status == CorrectAnswer.Status.AI_SUGGESTED and not q.references.exists()
+    q1 = paper.questions.get(question_number=1)
+    assert q1.answer.verification_status == CorrectAnswer.Status.AI_SUGGESTED and not q1.references.exists()
 
 
-def test_search_outage_still_gives_ai_suggestions_with_an_honest_note(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
-    Web(monkeypatch, status=503)
+def test_second_answer_specific_search_finds_support_when_the_first_search_found_nothing(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    def pages(query):
+        return {"Jaipur": JAIPUR} if "Jaipur" in query else {}                       # only the chosen-answer search can find it
+    web = Web(monkeypatch, wiki=pages)
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A"), item(2), item(3)]), [], "fake-1"))
+    run(auth(student), paper, django_capture_on_commit_callbacks)
+    assert paper.questions.get(question_number=1).answer.verification_status == CorrectAnswer.Status.SOURCE_SUPPORTED
+    job = AIJob.objects.get()
+    assert job.search_stats["verify_searches"] >= 1 and job.search_stats["supported"] == 1
+    assert any("Jaipur" in (c["params"] or {}).get("srsearch", "") for c in web.calls)
+
+
+def test_search_outage_is_reported_clearly_and_answers_stay_unverified(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    Web(monkeypatch, status=403)
     fake_ai(lambda pr, s: AIResult(answers_json([item(1), item(2), item(3)]), [], "fake-1"))
     run(auth(student), paper, django_capture_on_commit_callbacks)
     job = AIJob.objects.get()
     assert job.status == "completed" and job.processed == 3 and job.source_supported == 0
-    assert "0 of 3 answers are backed by a source link" in job.error
+    assert "In this run, 0 of 3 answers have a verified source link" in job.error
+    j = auth(student).get(f"/api/v1/ai/papers/{paper.pk}/answer-status/").json()["job"]
+    assert j["search_status"] == "failed" and "HTTP 403" in j["search_message"] and "FAILED" in j["search_message"]
+
+
+def test_search_message_when_search_works(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
+    Web(monkeypatch, wiki={"Jaipur": JAIPUR})
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A"), item(2), item(3)]), [], "fake-1"))
+    run(auth(student), paper, django_capture_on_commit_callbacks)
+    j = auth(student).get(f"/api/v1/ai/papers/{paper.pk}/answer-status/").json()["job"]
+    assert j["search_status"] == "ok" and "worked" in j["search_message"] and "1 answers have a verified source" in j["search_message"]
 
 
 def test_regenerating_replaces_old_ai_references_instead_of_duplicating(auth, student, paper, fake_ai, monkeypatch, retrieval, django_capture_on_commit_callbacks):
     Web(monkeypatch, wiki={"Jaipur": JAIPUR})
-    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A", evidence_quote="capital and largest city of the Indian state", source_urls=[]), item(2), item(3)]), [], "fake-1"))
+    q_with(paper, 1, CITIES)
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A"), item(2), item(3)]), [], "fake-1"))
     c = auth(student)
     run(c, paper, django_capture_on_commit_callbacks)
     run(c, paper, django_capture_on_commit_callbacks, force=True)
@@ -197,5 +271,14 @@ def test_status_endpoint_names_the_search_sources_without_calling_anything(auth,
     settings.TAVILY_API_KEY = "k"
     assert auth(student).get("/api/v1/ai/status/").json()["search"]["sources"] == ["Wikipedia", "Tavily web search"]
     settings.AI_SEARCH_MODE = "off"
-    j = auth(student).get("/api/v1/ai/status/").json()
-    assert j["internet_research"] is False
+    assert auth(student).get("/api/v1/ai/status/").json()["internet_research"] is False
+
+
+def test_admin_connection_test_also_checks_that_this_server_can_reach_wikipedia(auth, admin_user, settings, monkeypatch, retrieval):
+    settings.AI_API_KEY = ""                                                          # AI part not configured; search part must still report
+    Web(monkeypatch, wiki={"Jaipur": JAIPUR})
+    j = auth(admin_user).post("/api/v1/ai/test-connection/").json()
+    assert j["code"] == "ai_not_configured" and j["search"]["wikipedia"]["ok"] is True and "works" in j["search"]["wikipedia"]["message"]
+    Web(monkeypatch, status=403)
+    j = auth(admin_user).post("/api/v1/ai/test-connection/").json()
+    assert j["search"]["wikipedia"]["ok"] is False and "HTTP 403" in j["search"]["wikipedia"]["message"]

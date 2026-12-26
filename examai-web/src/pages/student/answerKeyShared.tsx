@@ -29,9 +29,9 @@ export function aiErrorHelp(code: string | undefined, message: string) {
 
 /** The "Generate Answer Key with AI" bar: button + progress + honest summary. */
 export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId: string; st: AnswerStatus | null; active: boolean; reload: () => void; showLink?: boolean }) {
-  const toast = useToast(); const { user } = useAuth(); const [busy, setBusy] = useState(false); const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
+  const toast = useToast(); const { user } = useAuth(); const [busy, setBusy] = useState(false); const [test, setTest] = useState<{ ok: boolean; message: string; search?: any } | null>(null)
   const isAdmin = user?.role === 'administrator' || user?.role === 'superuser'
-  const check = async () => { setBusy(true); setTest(null); try { setTest(await api<{ ok: boolean; message: string }>('/ai/test-connection/', { method: 'POST' })) } catch (e) { setTest({ ok: false, message: errMsg(e) }) } finally { setBusy(false) } }
+  const check = async () => { setBusy(true); setTest(null); try { setTest(await api<{ ok: boolean; message: string; search?: any }>('/ai/test-connection/', { method: 'POST' })) } catch (e) { setTest({ ok: false, message: errMsg(e) }) } finally { setBusy(false) } }
   const go = async (body: Record<string, unknown> = {}) => {
     setBusy(true)
     try { await api(`/ai/papers/${paperId}/generate-answers/`, { body }); toast('AI is generating the answer key…', 'ok'); await reload() }
@@ -46,8 +46,7 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
     {active && job && <><Bar value={job.progress_percent} /><div className="small muted">AI is working: {job.processed} of {job.total} questions done. This page updates by itself.</div></>}
     {!active && job?.status === 'failed' && <Alert kind="err">{job.error || 'Answer generation failed.'}</Alert>}
     {!active && job?.status === 'completed' && job.error && <Alert kind="warn">{job.error}{job.failed_batches > 0 && ' Press “Retry missing / failed” to finish the rest.'}</Alert>}
-    {!active && s.with_answer > 0 && <div className="small muted">
-      {s.ai_suggested > 0 && <>{s.ai_suggested} AI-suggested (not verified) · </>}{s.source_supported > 0 && <>{s.source_supported} backed by sources · </>}
+    {!active && s.with_answer > 0 && <div className="small muted">Whole paper: {s.ai_suggested > 0 && <>{s.ai_suggested} AI-suggested (not verified) · </>}{s.source_supported > 0 && <>{s.source_supported} backed by sources · </>}
       {s.verified_or_corrected > 0 && <>{s.verified_or_corrected} verified/corrected · </>}{s.needs_manual + s.no_answer > 0 && <>{s.needs_manual + s.no_answer} need a manual check</>}</div>}
     <div className="row" style={{ flexWrap: 'wrap' }}>
       <Btn variant="primary" busy={busy || active} disabled={!st.ai.configured || active} onClick={() => go(s.with_answer > 0 ? { only_missing: true } : {})}><Sparkles size={16} />Generate Answer Key with AI</Btn>
@@ -55,6 +54,8 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
       {showLink && <Link className="btn" to={`/app/papers/${paperId}/answers`}><ListChecks size={16} />View &amp; edit answer key</Link>}
     </div>
     {test && <Alert kind={test.ok ? 'ok' : 'err'}>{test.message}</Alert>}
+    {test?.search?.wikipedia?.enabled && <Alert kind={test.search.wikipedia.ok ? 'ok' : 'err'}>{test.search.wikipedia.message}</Alert>}
+    {!active && job?.search_message && job.search_status !== 'off' && <Alert kind={job.search_status === 'ok' ? 'ok' : job.search_status === 'failed' ? 'err' : 'warn'}>{job.search_message}</Alert>}
     {st.ai.configured && <div className="small muted">{st.ai.internet_research
       ? `Uses ${st.ai.provider}. Before answering, EXAMAI searches online (${(st.ai.search?.sources ?? []).join(', ')}) and shows a source link only when the answer is backed by a page it really found.`
       : `Uses ${st.ai.provider} without internet search, so answers are marked “AI suggestion – unverified”.`} Always check answers marked uncertain.</div>}

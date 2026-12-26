@@ -47,7 +47,9 @@ def clean_text(s):
 def norm(s):
     """Normalisation used when checking that a quote really occurs in a document."""
     s = unicodedata.normalize("NFC", s or "").casefold()
-    return re.sub(r"[\W_]+", " ", s).strip()
+    # keep letters, digits AND combining marks (Devanagari vowel signs are marks; \w would split Hindi words apart)
+    s = "".join(c if (c.isalnum() or unicodedata.category(c).startswith("M")) else " " for c in s)
+    return " ".join(s.split())
 
 
 def is_devanagari(text):
@@ -70,6 +72,59 @@ def keyword_queries(text):
     q1 = " ".join(sorted(first, key=lambda w: order[w]))
     q2 = " ".join(sorted((caps + others)[:3], key=lambda w: order[w]))
     return [q1] if q1 == q2 else [q1, q2]
+
+
+# ------------------------------------------------------------------ does a retrieved page REALLY support the chosen option?
+def _tokens(text):
+    return norm(text).split()
+
+
+def question_keywords(question):
+    """Significant words of the question stem (EN and HI), stop-words removed."""
+    words = []
+    for stem in (question.text_en or "", question.text_hi or ""):
+        stop = _HI_STOP if is_devanagari(stem) else _EN_STOP
+        words += [w for w in _tokens(stem) if len(w) >= 3 and w not in stop and not w.isdigit()]
+    return list(dict.fromkeys(words))
+
+
+def _option_forms(question):
+    forms = {}
+    for o in question.options.all():
+        forms[o.label] = [n for n in (norm(o.text_en), norm(o.text_hi)) if len(n) >= 2]
+    return forms
+
+
+def _split_sentences(text):
+    return [x.strip() for x in re.split(r"(?<=[.!?\u0964])\s+|\n+", text or "") if len(x.strip()) >= 15]
+
+
+def find_support(question, label, docs, quote=""):
+    """Return [{url,title,sentence}] for pages that contain a SENTENCE that
+       (1) contains the chosen option's text,  (2) contains none of the other options' text (otherwise it proves nothing),
+       (3) shares >= 2 significant words with the question (1 if the question has only 1-2).
+    A quote written by the AI is only a hint: it counts only if it literally occurs in a page and passes the same tests
+    (without the shared-words rule). Deterministic; no AI involved, so it cannot be talked into a false 'source'."""
+    forms = _option_forms(question)
+    chosen = forms.get(label) or []
+    if not chosen or not docs:
+        return []
+    others = [t for l, ts in forms.items() if l != label for t in ts if t not in chosen]
+    kws = question_keywords(question)
+    need = 1 if len(kws) <= 2 else 2
+    qn = norm(quote)
+    out = []
+    for d in docs:
+        for sent in _split_sentences(d.get("text", "")):
+            padded = f" {norm(sent)} "
+            if not any(f" {c} " in padded for c in chosen) or any(f" {o} " in padded for o in others):
+                continue
+            prefixes = {w[:5] for w in _tokens(sent)}
+            hits = sum(1 for k in kws if k[:5] in prefixes)
+            if hits >= need or (len(qn) >= 15 and qn in norm(d["text"]) and qn in padded):
+                out.append({"url": d["url"], "title": d["title"], "sentence": sent[:300]})
+                break
+    return out[:2]
 
 
 def is_official(url):
@@ -181,6 +236,8 @@ class Retriever:
     def __init__(self, job=None):
         self.job, self.requests, self.failures, self.disabled_reason = job, 0, 0, ""
         self.found, self.asked = 0, 0
+        self.supported, self.verify_searches = 0, 0
+        self.stats = {}                                          # {"wikipedia": {"requests","cached","failed","errors":{}} , "tavily": {...}}
         self.use_tavily = bool(settings.TAVILY_API_KEY)
         self.use_wiki = settings.AI_SEARCH_WIKIPEDIA
 
@@ -188,17 +245,25 @@ class Retriever:
     def enabled(self):
         return (self.use_tavily or self.use_wiki) and not self.disabled_reason
 
+    def _stat(self, kind):
+        return self.stats.setdefault(kind.split("-")[0].replace("wiki", "wikipedia"),
+                                     {"requests": 0, "cached": 0, "failed": 0, "errors": {}})
+
     def _call(self, kind, query, fn):
+        st = self._stat(kind)
         if self.requests >= settings.AI_SEARCH_MAX_QUERIES_PER_JOB:
             self.disabled_reason = "search request limit for one job reached"
             raise SearchUnavailable(self.disabled_reason)
         try:
             value, was_cached = _cached(kind, query, fn)
-        except SearchUnavailable:
+        except SearchUnavailable as e:
+            st["failed"] += 1
+            st["errors"][str(e)] = st["errors"].get(str(e), 0) + 1
             self.failures += 1
             if self.failures >= 4:
                 self.disabled_reason = "the search service kept failing"
             raise
+        st["cached" if was_cached else "requests"] += 1
         if not was_cached:
             self.requests += 1
             if not getattr(settings, "TESTING", False):
@@ -239,8 +304,47 @@ class Retriever:
             seen.add(d["url"])
             out.append({**d, "official": is_official(d["url"])})
         out.sort(key=lambda d: not d["official"])
-        out = out[:5]
+        out = out[:4]
         for n, d in enumerate(out, 1):
             d["id"] = f"E{n}"
+            d["text"] = d["text"][:1000]
         self.found += bool(out)
         return out
+
+    def verification_docs(self, question, option_text):
+        """Second, answer-specific search AFTER the AI chose an option: question keywords + the chosen option's words.
+        Free Wikipedia only (never spends Tavily credits). Returns [] on any problem."""
+        if not (self.enabled and self.use_wiki) or not (option_text or "").strip():
+            return []
+        stem = (question.text_en or question.text_hi or "").strip()
+        kws = keyword_queries(stem)
+        base = kws[-1] if kws else ""
+        query = " ".join((base + " " + option_text.strip()).split()[:9])
+        lang = "hi" if is_devanagari(option_text) or (not (question.text_en or "").strip() and is_devanagari(stem)) else "en"
+        self.verify_searches += 1
+        try:
+            return [{**d, "official": is_official(d["url"]), "id": f"V{n}", "text": d["text"][:1000]}
+                    for n, d in enumerate(self._call(f"wiki-{lang}", query, lambda: wikipedia_search(query, lang)), 1)]
+        except SearchUnavailable as e:
+            log.info("verification search skipped: %s", e)
+            return []
+
+    def summary(self):
+        """Stored on the job so the website can say what happened (no secrets)."""
+        sources = [n for n, on in (("wikipedia", self.use_wiki), ("tavily", self.use_tavily)) if on]
+        return {"mode": "retrieval", "sources": sources, "requests": self.requests, "questions": self.asked, "with_evidence": self.found,
+                "verify_searches": self.verify_searches, "supported": self.supported, "paused": self.disabled_reason, "by_source": self.stats}
+
+
+def test_search():
+    """Live check used by the admin 'Test' button: can THIS server reach the free search service? Never raises."""
+    out = {"wikipedia": {"enabled": settings.AI_SEARCH_WIKIPEDIA}, "tavily": {"enabled": bool(settings.TAVILY_API_KEY)}}
+    if settings.AI_SEARCH_WIKIPEDIA:
+        t0 = time.monotonic()
+        try:
+            docs = wikipedia_search("Jaipur Rajasthan capital", "en", limit=2)
+            out["wikipedia"].update(ok=bool(docs), results=len(docs), ms=int((time.monotonic() - t0) * 1000),
+                                    message=f"Wikipedia search works ({len(docs)} pages found)." if docs else "Wikipedia answered but returned no pages.")
+        except SearchUnavailable as e:
+            out["wikipedia"].update(ok=False, message=f"This server could not use Wikipedia search ({e}).")
+    return out

@@ -91,7 +91,7 @@ def paper_answer_summary(paper) -> dict:
     return out
 
 
-def test_connection() -> dict:
+def _test_connection_ai() -> dict:
     """Admin 'Test AI connection': never returns the key. Gemini's check does not use the answer quota."""
     try:
         p = providers.get_provider()
@@ -109,3 +109,14 @@ def test_connection() -> dict:
         return {"ok": False, "code": "ai_unavailable", "provider": p.name, "model": providers.model_label(p), "message": str(e)}
     return {"ok": True, "provider": p.name, "model": info["model"], "latency_ms": info["latency_ms"],
             "message": "The AI key works and the model is available."}
+
+
+def test_connection() -> dict:
+    """AI check + a live check of the free online search from THIS server (so Render networking problems are visible)."""
+    from . import search
+    out = _test_connection_ai()
+    try:
+        out["search"] = search.test_search()
+    except Exception as e:                       # never let the diagnostics break the button
+        out["search"] = {"error": e.__class__.__name__}
+    return out
