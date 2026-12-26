@@ -94,3 +94,13 @@ class AnswerKeySerializer(serializers.Serializer):
         if not attrs.get("answers") and not attrs.get("text", "").strip():
             raise serializers.ValidationError("Provide 'answers' or 'text'.")
         return attrs
+
+
+class ManualAnswersSerializer(serializers.Serializer):
+    answers = serializers.DictField(child=serializers.CharField(allow_null=True, max_length=1, allow_blank=False), allow_empty=False,
+                                    help_text="{question id: option letter, or null to clear a manual entry}")
+
+    def validate_answers(self, value):
+        if len(value) > 500:
+            raise serializers.ValidationError("Too many answers in one request (max 500).")
+        return value

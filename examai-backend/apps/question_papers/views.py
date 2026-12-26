@@ -1,4 +1,4 @@
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiTypes, extend_schema
 from rest_framework import mixins, parsers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -7,12 +7,12 @@ from apps.core.exceptions import DomainError
 from apps.core.services import log_admin_action
 from apps.core.throttles import UploadRateThrottle
 from apps.questions.serializers import QuestionSerializer
-from apps.questions.services import import_answer_key, parse_answer_key_text
+from apps.questions.services import import_answer_key, parse_answer_key_text, save_manual_answers
 
 from . import services
 from .models import UploadedPaper
 from .permissions import IsPaperOwnerOrReviewer
-from .serializers import (AnswerKeySerializer, ConfirmSerializer, PaperSerializer, PaperStatusSerializer,
+from .serializers import (AnswerKeySerializer, ConfirmSerializer, ManualAnswersSerializer, PaperSerializer, PaperStatusSerializer,
                           PaperUpdateSerializer, PaperUploadSerializer, ReprocessSerializer)
 
 
@@ -94,6 +94,14 @@ class PaperViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Upda
         qs = paper.questions.select_related("answer").prefetch_related("options", "references").order_by("question_number")
         page = self.paginate_queryset(qs)
         return self.get_paginated_response(QuestionSerializer(page, many=True, context={"request": request}).data)
+
+    @extend_schema(request=ManualAnswersSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"], url_path="manual-answers")
+    def manual_answers(self, request, pk=None):
+        """Save the OMR answer sheet (only the bubbles that changed are sent)."""
+        s = ManualAnswersSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        return Response(save_manual_answers(self.get_object(), s.validated_data["answers"], user=request.user))
 
     @extend_schema(request=AnswerKeySerializer)
     @action(detail=True, methods=["post"], url_path="answer-key")

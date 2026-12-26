@@ -218,3 +218,41 @@ def question_issues(question) -> list[str]:
     elif not question.options.filter(label=answer.correct_option).exists():
         issues.append("correct option does not exist")
     return issues
+
+
+@transaction.atomic
+def save_manual_answers(paper, answers: dict, *, user) -> dict:
+    """OMR sheet save. `answers` = {question_uuid: "A" | None}. Only the questions sent are touched.
+    A letter becomes a protected 'Corrected by you' answer (source=manual). None clears a previous MANUAL entry only
+    (AI / official / uploader-key answers are never cleared this way). Unchanged bubbles create no history."""
+    saved, cleared, unchanged, errors = [], [], [], []
+    questions = {str(q.pk): q for q in paper.questions.select_related("answer").prefetch_related("options")}
+    for qid, label in answers.items():
+        q = questions.get(str(qid))
+        if q is None:
+            errors.append({"question": str(qid), "reason": "not a question of this paper"})
+            continue
+        if not can_edit_question(user, q):
+            errors.append({"question": str(qid), "reason": "you cannot modify this question"})
+            continue
+        current = getattr(q, "answer", None)
+        if label is None:
+            if current is not None and current.answer_source == Source.MANUAL and current.correct_option:
+                apply_answer(q, option=None, status=Status.NEEDS_MANUAL, source=Source.AI,
+                             change_type=AnswerHistory.ChangeType.MANUAL_CORRECTION, user=user, reason="Cleared on the OMR sheet")
+                cleared.append(str(qid))
+            else:
+                unchanged.append(str(qid))
+            continue
+        label = str(label).upper()
+        if not any(o.label == label for o in q.options.all()):
+            errors.append({"question": str(qid), "reason": f"option {label} does not exist for this question"})
+            continue
+        if current is not None and current.correct_option == label and current.answer_source == Source.MANUAL \
+                and current.verification_status == Status.CORRECTED:
+            unchanged.append(str(qid))
+            continue
+        apply_answer(q, option=label, status=Status.CORRECTED, source=Source.MANUAL,
+                     change_type=AnswerHistory.ChangeType.MANUAL_CORRECTION, user=user, reason="Entered on the OMR sheet")
+        saved.append(str(qid))
+    return {"saved": saved, "cleared": cleared, "unchanged": unchanged, "errors": errors}
