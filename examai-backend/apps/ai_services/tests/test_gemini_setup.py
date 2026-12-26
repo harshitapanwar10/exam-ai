@@ -121,7 +121,7 @@ def test_connection_test_ok_sends_a_real_request_and_never_returns_the_key(auth,
     adm = auth(admin_user)
     settings.AI_API_KEY, settings.AI_PROVIDER, settings.AI_MODEL = "SECRET-KEY-123", "gemini", ""
     _gemini_models(monkeypatch)
-    calls = patch_post(monkeypatch, Resp(200, GEMINI_OK))
+    calls = patch_post(monkeypatch, Resp(200, GEMINI_OK), Resp(200, GEMINI_OK))
     r = adm.post("/api/v1/ai/test-connection/")
     j = r.json()
     assert r.status_code == 200 and j["ok"] is True and "SECRET-KEY-123" not in r.content.decode()
