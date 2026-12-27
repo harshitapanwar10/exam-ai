@@ -32,6 +32,7 @@ const ATests = page(() => import('./pages/admin/Tests'))
 const AResults = page(() => import('./pages/admin/Results'))
 const AActivity = page(() => import('./pages/admin/Activity'))
 const AReports = page(() => import('./pages/admin/Reports'))
+const AAIEngine = page(() => import('./pages/admin/AIEngine'))
 const AStaff = page(() => import('./pages/admin/Staff'))
 
 function RequireAuth({ staff, children }: { staff?: boolean; children: JSX.Element }) {
@@ -82,6 +83,7 @@ export default function App() {
       <Route path="activity" element={<AActivity />} />
       <Route path="reports" element={<AReports />} />
       <Route path="staff" element={<AStaff />} />
+      <Route path="ai" element={<AAIEngine />} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes></Suspense>

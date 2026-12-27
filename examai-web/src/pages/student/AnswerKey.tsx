@@ -5,12 +5,12 @@ import { api, Page } from '../../lib/api'
 import { Paper, Question } from '../../lib/types'
 import { errMsg, pick } from '../../lib/util'
 import { Alert, Async, Badge, Btn, Modal, PageHeader, Pager, useAsync, useToast } from '../../components/ui'
-import { GenerateBar, aiErrorHelp, useAnswerStatus } from './answerKeyShared'
+import { GenerateBar, aiErrorHelp, getMode, useAnswerStatus } from './answerKeyShared'
 
 const LABEL: Record<string, [string, 'ok' | 'warn' | 'gray' | 'bad']> = {
   officially_verified: ['Officially verified', 'ok'], source_supported: ['Verified with sources', 'ok'], ai_suggested: ['AI suggestion – unverified', 'warn'],
   needs_manual_verification: ['Needs manual review', 'gray'], disputed: ['Disputed', 'bad'], corrected: ['Corrected by you', 'ok'],
-  conflicting_sources: ['Conflicting sources', 'bad'], unreadable_question: ['Unreadable question', 'gray'] }
+  conflicting_sources: ['Conflicting sources', 'bad'], ai_agreement: ['AI agreement – not verified', 'warn'], ai_disagreement: ['AI disagreement', 'bad'], unreadable_question: ['Unreadable question', 'gray'] }
 
 function confidence(s: number | null | undefined): [string, 'ok' | 'warn' | 'gray'] | null {
   if (s === null || s === undefined) return null
@@ -26,7 +26,7 @@ export default function AnswerKeyPage() {
   const ak = useAnswerStatus(id, () => qs.reload())
   const run = async (key: string, body: Record<string, unknown>, ok: string) => {
     setBusy(key)
-    try { await api(`/ai/papers/${id}/generate-answers/`, { body }); toast(ok, 'ok'); setSel([]); await ak.reload() }
+    try { await api(`/ai/papers/${id}/generate-answers/`, { body: { ...body, ...(getMode() ? { mode: getMode() } : {}) } }); toast(ok, 'ok'); setSel([]); await ak.reload() }
     catch (e: any) { toast(aiErrorHelp(e?.code, errMsg(e)), 'err') } finally { setBusy('') }
   }
   const off = !ak.st?.ai.configured || ak.active
@@ -50,6 +50,7 @@ export default function AnswerKeyPage() {
         <div className="qtext" style={{ fontSize: '1rem', margin: '.4rem 0' }}>{pick(q)}</div>
         <div className="stack-sm">{q.options.map(o => <div key={o.label} className="small" style={{ fontWeight: a?.correct_option === o.label ? 700 : 400, color: a?.correct_option === o.label ? 'var(--ok)' : undefined }}>{o.label}. {pick(o)}{a?.correct_option === o.label ? ' ✓' : ''}</div>)}</div>
         {(a?.short_explanation || a?.explanation) && <div className="small" style={{ marginTop: '.5rem' }}><b>Why:</b> {a.short_explanation || a.explanation}</div>}
+        <Decision q={q} />
         {refs.length > 0 ? <div className="small" style={{ marginTop: '.3rem' }}><b>Sources:</b> {refs.map(r => <div key={r.id}><a href={r.source_url} target="_blank" rel="noopener noreferrer">{r.source_title || r.source_domain}</a>{r.is_official && ' (official)'}{r.supporting_text && <div className="muted" style={{ fontStyle: 'italic' }}>“{r.supporting_text}”</div>}</div>)}</div>
           : a?.correct_option && <div className="small muted" style={{ marginTop: '.3rem' }}>No source link — this is the AI's own reasoning, please double-check.</div>}
       </div>})}</div><Pager page={page} count={d.count} size={20} onPage={setPage} /></>}</Async>
@@ -69,4 +70,23 @@ function Correct({ q, onClose, onSaved }: { q: Question; onClose: () => void; on
     <textarea className="input" rows={3} value={why} onChange={e => setWhy(e.target.value)} placeholder="Short explanation (optional)" />
     <Alert kind="info">Your correction replaces the AI answer and is protected from being overwritten.</Alert>
     <div className="row" style={{ justifyContent: 'flex-end' }}><Btn onClick={onClose}>Cancel</Btn><Btn variant="primary" busy={busy} disabled={!opt} onClick={save}>Save answer</Btn></div></div></Modal>
+}
+
+const PNAME: Record<string, string> = { gemini: 'Gemini', openai: 'ChatGPT', anthropic: 'Claude' }
+
+/** AI agreement + expandable "AI comparison" / "Other options" panels (only when the decision engine recorded them). */
+function Decision({ q }: { q: Question }) {
+  const d = q.answer?.decision, votes = Object.entries(d?.providers ?? {}), others = Object.entries(d?.other_options ?? {})
+  if (!d || (votes.length < 2 && others.length === 0)) return null
+  return <div className="small" style={{ marginTop: '.4rem' }}>
+    {votes.length > 1 && <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}><b>AI agreement:</b>
+      {votes.map(([n, v]) => <Badge key={n} kind={v.answer ? (d.agreement === 'agree' ? 'ok' : 'warn') : 'gray'}>{PNAME[n] ?? n}: {v.answer ?? 'not sure'}</Badge>)}</div>}
+    {votes.length > 1 && d.agreement === 'agree' && !(q.references ?? []).length && <div className="muted">The AIs agree with each other, but that is not proof: no source page confirms it yet.</div>}
+    {votes.length > 1 && <details><summary>AI comparison</summary><div className="stack-sm" style={{ marginTop: '.3rem' }}>
+      {votes.map(([n, v]) => <div key={n}><b>{PNAME[n] ?? n}</b> {v.model && <span className="muted">({v.model})</span>} → {v.answer ?? 'not sure'}{v.confidence != null && <> · confidence {Math.round((v.confidence <= 1 ? v.confidence * 100 : v.confidence))}%</>}{v.explanation && <div className="muted">{v.explanation}</div>}</div>)}
+      {d.judge?.provider && <div><b>Re-check by {PNAME[d.judge.provider] ?? d.judge.provider}:</b> {d.judge.answer ?? 'no answer'}</div>}
+      {(d.notes ?? []).map((n, i) => <div key={i} className="muted">{n}</div>)}</div></details>}
+    {others.length > 0 && <details><summary>Other options analysis</summary><div className="stack-sm" style={{ marginTop: '.3rem' }}>
+      {others.map(([l, t]) => <div key={l}><b>{l}.</b> {t}</div>)}</div></details>}
+  </div>
 }

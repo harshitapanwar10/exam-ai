@@ -21,6 +21,25 @@ export function useAnswerStatus(paperId: string | undefined, onDone?: () => void
   return { st, reload: load, active }
 }
 
+const MODE_KEY = 'examai:ai-mode'
+export const getMode = (): string => { try { return localStorage.getItem(MODE_KEY) || '' } catch { return '' } }
+const MODES: [string, string, string][] = [
+  ['fast', 'Fast answer', 'One AI, no web search. Quickest; best for simple questions.'],
+  ['research', 'Research answer', 'One AI plus web evidence (Wikipedia / official pages). Source links only when a page really supports the answer.'],
+  ['multi', 'Multi-AI verification', 'Every configured AI answers on its own and they are compared; disagreements are researched. Best for hard questions. Uses more AI requests.']]
+
+export function ModePicker({ st }: { st: AnswerStatus }) {
+  const [mode, setMode] = useState(getMode() || st.ai.default_mode || 'research')
+  const set = (m: string) => { setMode(m); try { localStorage.setItem(MODE_KEY, m) } catch { /* private mode */ } }
+  const multiOk = !!st.ai.multi_ready
+  const cur = MODES.find(m => m[0] === mode) ?? MODES[1]
+  return <div className="stack-sm"><label className="field"><span className="flabel">How should the AI decide?</span>
+    <select className="input" value={mode} onChange={e => set(e.target.value)} aria-label="Decision mode">
+      {MODES.map(([v, l]) => <option key={v} value={v} disabled={v === 'multi' && !multiOk}>{l}{v === 'multi' && !multiOk ? ' (needs 2 AI providers)' : ''}</option>)}</select></label>
+    <div className="small muted">{cur[2]}{mode === 'multi' && multiOk && st.ai.providers && <> Providers: {st.ai.providers.join(', ')}.</>}</div>
+    {!multiOk && <div className="tiny muted">Multi-AI needs at least two AI providers with keys. The site owner can add one in Render (see the admin AI Decision Engine page).</div>}</div>
+}
+
 export function aiErrorHelp(code: string | undefined, message: string) {
   if (code === 'ai_not_configured') return 'AI is not switched on for this website yet. The site owner must add an AI key (AI_API_KEY) in Render. Until then you can still enter answers by hand.'
   if (code === 'ai_paper_quota_exceeded' || code === 'ai_quota_exceeded') return message + ' (daily limit)'
@@ -34,7 +53,7 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
   const check = async () => { setBusy(true); setTest(null); try { setTest(await api<{ ok: boolean; message: string; search?: any }>('/ai/test-connection/', { method: 'POST' })) } catch (e) { setTest({ ok: false, message: errMsg(e) }) } finally { setBusy(false) } }
   const go = async (body: Record<string, unknown> = {}) => {
     setBusy(true)
-    try { await api(`/ai/papers/${paperId}/generate-answers/`, { body }); toast('AI is generating the answer key…', 'ok'); await reload() }
+    try { await api(`/ai/papers/${paperId}/generate-answers/`, { body: { ...body, ...(getMode() ? { mode: getMode() } : {}) } }); toast('AI is generating the answer key…', 'ok'); await reload() }
     catch (e: any) { toast(aiErrorHelp(e?.code, errMsg(e)), 'err') } finally { setBusy(false) }
   }
   if (!st) return null
@@ -49,7 +68,9 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
     {!active && job?.status === 'failed' && <Alert kind="err">{job.error || 'Answer generation failed.'}</Alert>}
     {!active && job?.status === 'completed' && job.error && <Alert kind="warn">{job.error}{job.failed_batches > 0 && ' Press “Retry missing / failed” to finish the rest.'}</Alert>}
     {!active && s.with_answer > 0 && <div className="small muted">Whole paper: {s.ai_suggested > 0 && <>{s.ai_suggested} AI-suggested (not verified) · </>}{s.source_supported > 0 && <>{s.source_supported} backed by sources · </>}
-      {s.verified_or_corrected > 0 && <>{s.verified_or_corrected} verified/corrected · </>}{(s.conflicting ?? 0) > 0 && <>{s.conflicting} conflicting sources · </>}{(s.unreadable ?? 0) > 0 && <>{s.unreadable} unreadable · </>}{s.needs_manual + s.no_answer > 0 && <>{s.needs_manual + s.no_answer} need manual review</>}</div>}
+      {(s.ai_agreement ?? 0) > 0 && <>{s.ai_agreement} AI agreement (not verified) · </>}{(s.ai_disagreement ?? 0) > 0 && <>{s.ai_disagreement} AI disagreement · </>}{s.verified_or_corrected > 0 && <>{s.verified_or_corrected} verified/corrected · </>}{(s.conflicting ?? 0) > 0 && <>{s.conflicting} conflicting sources · </>}{(s.unreadable ?? 0) > 0 && <>{s.unreadable} unreadable · </>}{s.needs_manual + s.no_answer > 0 && <>{s.needs_manual + s.no_answer} need manual review</>}</div>}
+    {!active && st.ai.configured && <ModePicker st={st} />}
+    {!active && job?.decision_stats && job.mode === 'multi' && <div className="small muted">Last Multi-AI run: {job.decision_stats.agreed ?? 0} questions where the AIs agreed · {job.decision_stats.disagreed ?? 0} where they disagreed ({job.decision_stats.settled_by_sources ?? 0} settled by sources, {job.decision_stats.unsettled ?? 0} left for you to check){Object.entries(job.decision_stats.providers ?? {}).filter(([, v]) => v.error).map(([n, v]) => <div key={n} style={{ color: 'var(--warn)' }}>{n}: {v.error}</div>)}</div>}
     <div className="row" style={{ flexWrap: 'wrap' }}>
       <Btn variant="primary" busy={busy || active} disabled={!st.ai.configured || active} onClick={() => go(s.with_answer > 0 ? { only_missing: true } : {})}><Sparkles size={16} />Generate Answer Key with AI</Btn>
       {isAdmin && <Btn busy={busy} onClick={check}>Test AI connection</Btn>}

@@ -58,6 +58,7 @@ const adminItems: (Item & { full?: boolean })[] = [
   { to: '/admin/results', label: 'Attempts & results', icon: <FileCheck2 size={19} /> },
   { to: '/admin/activity', label: 'Activity logs', icon: <Activity size={19} /> },
   { to: '/admin/reports', label: 'Reports', icon: <Flag size={19} /> },
+  { to: '/admin/ai', label: 'AI Decision Engine', icon: <Gauge size={19} />, full: true },
   { to: '/admin/staff', label: 'Staff & permissions', icon: <KeyRound size={19} />, full: true },
 ]
 export function AdminShell() {
