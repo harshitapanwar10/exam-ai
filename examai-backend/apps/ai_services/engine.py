@@ -301,7 +301,9 @@ def run_job(job_id) -> AIJob:
             return _finish(job, AIJob.Status.FAILED, str(e))
         except providers.AIRateLimitError as e:          # the next batches would hit the same limit: stop, keep what is done
             job.failed_batches += 1
-            last_error = str(e)
+            decision.mark_exhausted(provider.name)
+            last_error = (str(e) + " EXAMAI stopped asking this provider and did NOT switch to a paid service. Finished answers are kept; "
+                          "press 'Retry missing / failed' later to continue.")
             job.save(update_fields=["failed_batches", "updated_at"])
             break
         except (providers.AIProviderError, providers.AIInvalidResponse) as e:

@@ -230,6 +230,12 @@ def _key(name):
 GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY = _key("GEMINI_API_KEY"), _key("OPENAI_API_KEY"), _key("ANTHROPIC_API_KEY")
 GEMINI_MODEL, OPENAI_MODEL, ANTHROPIC_MODEL = [(env(n, "") or "").strip().removeprefix("models/") for n in ("GEMINI_MODEL", "OPENAI_MODEL", "ANTHROPIC_MODEL")]
 OPENAI_BASE_URL = env("OPENAI_BASE_URL", "")
+# FREE_ONLY_MODE (default ON): paid providers (OpenAI, Anthropic) NEVER receive a request, even if their keys are set. To allow them the
+# owner must set FREE_ONLY_MODE=False in Render AND an administrator must switch "free only" off on the AI Decision Engine page.
+FREE_ONLY_MODE = env_bool("FREE_ONLY_MODE", True)
+# Optional free open-source route: any OpenAI-compatible service that has a free tier (e.g. Groq, OpenRouter ":free" models, a self-hosted
+# Ollama). EXAMAI cannot verify that service's terms: you declare it free by configuring it. The model name is required (never guessed).
+FREEAI_API_KEY, FREEAI_MODEL, FREEAI_BASE_URL = _key("FREEAI_API_KEY"), (env("FREEAI_MODEL", "") or "").strip(), (env("FREEAI_BASE_URL", "") or "").strip()
 YOUTUBE_API_KEY = _key("YOUTUBE_API_KEY")
 AI_TIMEOUT_SECONDS = env_int("AI_TIMEOUT_SECONDS", 90)
 AI_DAILY_LIMITS = {                                        # per user, per feature-group, per 24h

@@ -83,6 +83,7 @@ class AIEngineConfig(models.Model):
     primary_provider = models.CharField(max_length=20, blank=True)
     backup_provider = models.CharField(max_length=20, blank=True)
     enabled_providers = models.JSONField(default=list, blank=True)           # [] = every provider that has a key
+    free_only = models.BooleanField(default=True)                            # admin switch; the FREE_ONLY_MODE env var is a lock on top of it
     default_mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.RESEARCH)
     max_research_attempts = models.PositiveSmallIntegerField(default=2)      # judge calls per disputed question (1-3)
     daily_request_limits = models.JSONField(default=dict, blank=True)        # {"openai": 200} requests per 24h per provider; {} = none

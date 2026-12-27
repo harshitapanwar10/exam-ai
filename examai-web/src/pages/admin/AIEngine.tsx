@@ -3,10 +3,10 @@ import { api } from '../../lib/api'
 import { errMsg } from '../../lib/util'
 import { Alert, Async, Badge, Btn, PageHeader, useAsync, useToast } from '../../components/ui'
 
-type Prov = { name: string; label: string; configured: boolean; enabled: boolean; model: string | null; is_primary: boolean; is_backup: boolean; requests_today: number; daily_limit: number | null; requests_30d: number; failed_30d: number; estimated_tokens_30d: number; estimated_cost_usd_30d: number | null; cost_note: string }
-type Overview = { providers: Prov[]; multi_ready: boolean; config: { primary_provider: string; backup_provider: string; enabled_providers: string[]; default_mode: string; max_research_attempts: number; daily_request_limits: Record<string, number>; price_per_million_tokens: Record<string, number> };
+type Prov = { free: boolean; blocked_by_free_only: boolean; quota_paused: boolean; name: string; label: string; configured: boolean; enabled: boolean; model: string | null; is_primary: boolean; is_backup: boolean; requests_today: number; daily_limit: number | null; requests_30d: number; failed_30d: number; estimated_tokens_30d: number; estimated_cost_usd_30d: number | null; cost_note: string }
+type Overview = { free_only: { on: boolean; locked_by_server: boolean }; providers: Prov[]; multi_ready: boolean; config: { free_only: boolean; primary_provider: string; backup_provider: string; enabled_providers: string[]; default_mode: string; max_research_attempts: number; daily_request_limits: Record<string, number>; price_per_million_tokens: Record<string, number> };
   stats: Record<string, number>; search: { strategy: string; sources: string[] }; youtube: { configured: boolean } }
-const NAMES = ['gemini', 'openai', 'anthropic']
+const NAMES = ['gemini', 'freeai', 'openai', 'anthropic']
 
 export default function AIEngine() {
   const toast = useToast(); const st = useAsync(() => api<Overview>('/ai/engine/'), [])
@@ -36,19 +36,22 @@ function Body({ d, reload, toast }: { d: Overview; reload: () => void; toast: (m
     <div className="grid-auto">{[['Answered by AI', s.answered], ['Verified with sources', s.verified_with_sources], ['AI agreement (not verified)', s.ai_agreement], ['Provider disagreements', s.provider_disagreements],
       ['Conflicting sources', s.conflicting_sources], ['Uncertain / manual review', s.uncertain], ['Failed requests (30 days)', s.failed_requests_30d]].map(([l, v]) =>
       <div key={String(l)} className="card stat"><div><b>{v as number}</b><span>{l}</span></div></div>)}</div>
+    <div className="card stack-sm"><div className="row spread" style={{ flexWrap: 'wrap' }}><b>Free-only mode: {d.free_only.on ? 'ON' : 'OFF'}</b>
+        <label className="row" style={{ gap: '.4rem' }}><input type="checkbox" checked={cfg.free_only || d.free_only.locked_by_server} disabled={d.free_only.locked_by_server} onChange={e => setCfg({ ...cfg, free_only: e.target.checked })} />Block all paid providers</label></div>
+      <div className="small muted">{d.free_only.on ? 'Paid providers (OpenAI, Claude) never receive a request, even if their keys are set. Students are never charged.' : 'Paid providers can be used. Every request to them may cost money on YOUR provider account.'}{d.free_only.locked_by_server && ' This is locked ON by the server setting FREE_ONLY_MODE in Render; the owner must change it there first.'}</div></div>
     <div className="card stack-sm"><b>Providers</b>
       {!d.multi_ready && <Alert kind="info">Multi-AI verification needs at least two enabled providers with keys. Today only providers marked “key found” can be used.</Alert>}
       {d.providers.map(p => <div key={p.name} className="card flat stack-sm">
         <div className="row spread" style={{ flexWrap: 'wrap' }}><b>{p.label}</b>
-          <div className="pill-row"><Badge kind={p.configured ? 'ok' : 'gray'}>{p.configured ? 'key found' : 'no key'}</Badge>{p.configured && <Badge kind={p.enabled ? 'ok' : 'warn'}>{p.enabled ? 'enabled' : 'switched off'}</Badge>}
+          <div className="pill-row"><Badge kind={p.free ? 'ok' : 'warn'}>{p.free ? 'free' : 'paid'}</Badge><Badge kind={p.configured ? 'ok' : 'gray'}>{p.configured ? 'key found' : 'no key'}</Badge>{p.blocked_by_free_only && <Badge kind="bad">blocked by free-only mode</Badge>}{p.quota_paused && <Badge kind="warn">free quota used up – paused</Badge>}{p.configured && !p.blocked_by_free_only && <Badge kind={p.enabled ? 'ok' : 'warn'}>{p.enabled ? 'enabled' : 'switched off'}</Badge>}
             {p.is_primary && <Badge>primary</Badge>}{p.is_backup && <Badge kind="gray">backup</Badge>}</div></div>
         <div className="small muted">{p.model ? `Model: ${p.model}` : 'Model is chosen automatically when a key is added.'} · Requests today: {p.requests_today}{p.daily_limit ? ` of ${p.daily_limit}` : ''} · Last 30 days: {p.requests_30d} ({p.failed_30d} failed) · ≈{p.estimated_tokens_30d.toLocaleString()} tokens{p.estimated_cost_usd_30d != null ? ` ≈ $${p.estimated_cost_usd_30d}` : ''}</div>
         <div className="tiny muted">{p.cost_note}{!p.configured && p.name !== 'gemini' && ` To add it: Render → exam-ai-ocr → Environment → ${p.name.toUpperCase()}_API_KEY.`}</div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          <label className="row" style={{ gap: '.3rem' }}><input type="checkbox" disabled={!p.configured} checked={p.configured && enabled.includes(p.name)} onChange={() => toggle(p.name)} />Enabled</label>
+          <label className="row" style={{ gap: '.3rem' }}><input type="checkbox" disabled={!p.configured || p.blocked_by_free_only} checked={p.configured && !p.blocked_by_free_only && enabled.includes(p.name)} onChange={() => toggle(p.name)} />Enabled</label>
           <label className="row" style={{ gap: '.3rem' }}>Daily request limit <input className="input" style={{ width: 90 }} inputMode="numeric" placeholder="none" value={cfg.daily_request_limits[p.name] ?? ''} onChange={e => num(cfg.daily_request_limits, p.name, v => setCfg({ ...cfg, daily_request_limits: v }), e.target.value)} /></label>
           <label className="row" style={{ gap: '.3rem' }}>Price per 1M tokens (USD, optional) <input className="input" style={{ width: 90 }} inputMode="decimal" placeholder="—" value={cfg.price_per_million_tokens[p.name] ?? ''} onChange={e => num(cfg.price_per_million_tokens, p.name, v => setCfg({ ...cfg, price_per_million_tokens: v }), e.target.value)} /></label>
-          <Btn className="sm" busy={busy === 't' + p.name} disabled={!p.configured} onClick={() => test(p.name)}>Test connection</Btn></div>
+          <Btn className="sm" busy={busy === 't' + p.name} disabled={!p.configured || p.blocked_by_free_only} onClick={() => test(p.name)}>Test connection</Btn></div>
         {tests[p.name] && <Alert kind={tests[p.name].ok ? 'ok' : 'err'}>{tests[p.name].message}</Alert>}</div>)}
     </div>
     <div className="card stack-sm"><b>Decision settings</b>

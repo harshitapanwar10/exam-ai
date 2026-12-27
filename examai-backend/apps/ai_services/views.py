@@ -96,6 +96,10 @@ class EngineView(APIView):
     def patch(self, request):
         s = EngineConfigSerializer(data=request.data, partial=True)
         s.is_valid(raise_exception=True)
+        from django.conf import settings
+        if s.validated_data.get("free_only") is False and settings.FREE_ONLY_MODE:
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({"free_only": "Free-only mode is locked ON by the server (FREE_ONLY_MODE in Render). To allow paid providers the owner must set FREE_ONLY_MODE=False there first."})
         cfg = AIEngineConfig.get()
         for k, v in s.validated_data.items():
             setattr(cfg, k, v)

@@ -114,6 +114,14 @@ envVarGroups:
         sync: false
       - key: TAVILY_API_KEY               # OPTIONAL (free plan, no card): adds official/NCERT web results. Leave empty to use Wikipedia only.
         sync: false
+      - key: FREE_ONLY_MODE               # leave True: paid AI providers never receive requests
+        value: "True"
+      - key: FREEAI_API_KEY               # OPTIONAL free open-source route (e.g. Groq / OpenRouter free models). Needs FREEAI_BASE_URL + FREEAI_MODEL too.
+        sync: false
+      - key: FREEAI_BASE_URL
+        sync: false
+      - key: FREEAI_MODEL
+        sync: false
       - key: OPENAI_API_KEY               # OPTIONAL, PAID per use (a ChatGPT subscription does not include API use). Leave empty to skip.
         sync: false
       - key: ANTHROPIC_API_KEY            # OPTIONAL, PAID per use (a Claude subscription does not include API use). Leave empty to skip.

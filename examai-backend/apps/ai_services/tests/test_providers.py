@@ -37,7 +37,11 @@ def test_extract_json_variants():
             p.extract_json(bad)
 
 
+@pytest.mark.django_db
 def test_get_provider_config_errors(settings):
+    settings.FREE_ONLY_MODE = False                      # this test is about the paid classes themselves; free-only has its own tests
+    from apps.ai_services.models import AIEngineConfig
+    AIEngineConfig.objects.update_or_create(pk=1, defaults={"free_only": False})
     settings.AI_API_KEY = ""
     with pytest.raises(p.AIConfigurationError):
         p.get_provider()

@@ -36,6 +36,12 @@ def votes(**by_q):
     return script
 
 
+def open_paid_locks(settings):
+    """These tests are about provider selection with OpenAI/Claude keys, so both free-only locks are opened (free-only has its own tests)."""
+    settings.FREE_ONLY_MODE = False
+    AIEngineConfig.objects.update_or_create(pk=1, defaults={"free_only": False})
+
+
 def answer(paper, n):
     return paper.questions.get(question_number=n).answer
 
@@ -144,6 +150,7 @@ def test_default_mode_comes_from_the_admin_settings(paper):
 
 
 def test_enabled_providers_respect_keys_primary_backup_and_limits(settings):
+    open_paid_locks(settings)
     settings.AI_API_KEY, settings.AI_PROVIDER, settings.OPENAI_API_KEY, settings.ANTHROPIC_API_KEY = "g" * 12, "gemini", "o" * 12, ""
     assert providers.configured_names() == ["gemini", "openai"]
     cfg = AIEngineConfig.get()
@@ -162,11 +169,13 @@ def test_enabled_providers_respect_keys_primary_backup_and_limits(settings):
 
 
 def test_legacy_ai_provider_and_key_still_work(settings):
+    open_paid_locks(settings)
     settings.AI_PROVIDER, settings.AI_API_KEY, settings.GEMINI_API_KEY, settings.OPENAI_API_KEY = "openai", "k" * 12, "", ""
     assert providers.configured_names() == ["openai"] and providers.get_provider().name == "openai"
 
 
 def test_engine_admin_api_is_admin_only_and_never_leaks_keys(auth, student, admin_user, settings):
+    open_paid_locks(settings)
     settings.AI_API_KEY, settings.AI_PROVIDER, settings.OPENAI_API_KEY = "SECRET-GEMINI-KEY", "gemini", "SECRET-OPENAI-KEY"
     assert auth(student).get("/api/v1/ai/engine/").status_code == 403
     c = auth(admin_user)

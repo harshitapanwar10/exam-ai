@@ -255,3 +255,13 @@ Not used: Google Custom Search (closing 1 Jan 2027, closed to new users), Brave 
 **Admin API (Phase A).** `GET/PATCH /api/v1/ai/engine/` (primary, backup, enabled providers, default mode, max research attempts, daily limits, price per 1M tokens for cost estimates) and `POST /api/v1/ai/engine/test/<gemini|openai|anthropic>/` (one real request). The screens for these arrive in the next phase.
 
 **Migrations** (run automatically): `questions 0004`, `ai_services 0005` - they only add columns/tables.
+
+
+## J. Free for students: FREE_ONLY_MODE
+
+Students never pay in EXAMAI: there are no plans, credits, ads or payment code. The only costs are the owner's optional AI keys.
+
+- **`FREE_ONLY_MODE=True` (default).** OpenAI and Claude never receive a request, even if their keys are set (blocked in two places in the code and shown as "blocked by free-only mode" on the admin page). To allow them you must set `FREE_ONLY_MODE=False` in Render **and** untick "Block all paid providers" on the admin AI Decision Engine page.
+- **Free providers:** Gemini (your `AI_API_KEY`, within Google's free limits, which Google can change) and the optional **free open-source route**: any OpenAI-compatible service with a free tier. Set `FREEAI_BASE_URL`, `FREEAI_MODEL` (exact free model name) and `FREEAI_API_KEY`. EXAMAI cannot check that service's terms, so read them yourself.
+- **When a free quota runs out:** EXAMAI pauses that provider for 60 minutes, keeps every finished answer, shows a clear message and never switches to a paid provider. Press "Retry missing / failed" later and only the unanswered questions are asked.
+- **Migration:** `ai_services 0006` adds one column.

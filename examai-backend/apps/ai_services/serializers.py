@@ -62,7 +62,8 @@ class AIJobSerializer(serializers.ModelSerializer):
 
 class EngineConfigSerializer(serializers.Serializer):
     """Admin choices for the decision engine. Providers must be one of gemini | openai | anthropic. No keys here."""
-    PROVIDERS = ["gemini", "openai", "anthropic"]
+    PROVIDERS = ["gemini", "freeai", "openai", "anthropic"]
+    free_only = serializers.BooleanField(required=False, help_text="True = paid providers never receive requests")
     primary_provider = serializers.CharField(allow_blank=True, required=False, max_length=20, help_text="gemini | openai | anthropic | empty")
     backup_provider = serializers.CharField(allow_blank=True, required=False, max_length=20, help_text="gemini | openai | anthropic | empty")
     enabled_providers = serializers.ListField(child=serializers.CharField(max_length=20), required=False, max_length=3)

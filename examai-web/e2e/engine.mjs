@@ -22,6 +22,8 @@ for (const [name, o] of [['desktop', { viewport: { width: 1280, height: 800 } }]
   await step(page, 'admin AI Decision Engine page lists providers without any key', async () => {
     await page.getByText('Providers').first().waitFor(); await page.getByText('Google Gemini').waitFor(); await page.getByText('Anthropic Claude').waitFor()
     if ((await page.content()).includes('fake-local-key')) throw new Error('key leaked') })
+  await step(page, 'free-only mode is ON and locked; OpenAI/Claude show as paid', async () => {
+    await page.getByText('Free-only mode: ON').waitFor(); await page.getByText('locked ON by the server').waitFor(); if (!await page.getByLabel('Block all paid providers').isDisabled()) throw new Error('should be locked') })
   await step(page, 'admin can save the default mode', async () => {
     await page.getByLabel('Default decision mode').selectOption('fast'); await page.getByRole('button', { name: 'Save settings' }).click(); await page.getByText('Saved').first().waitFor()
     await page.reload(); await page.getByText('Default decision mode').waitFor(); if (await page.getByLabel('Default decision mode').inputValue() !== 'fast') throw new Error('not saved') })

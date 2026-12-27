@@ -96,7 +96,8 @@ def ai_status() -> dict:
                 "search": {"strategy": "none", "sources": []}}
 
 
-_COST_NOTE = {"gemini": "Free tier: no charge while you stay inside Google's free limits.",
+_COST_NOTE = {"freeai": "Counted as FREE because you configured it as a free/open-source service. Check that service's own free-tier terms and limits.",
+              "gemini": "Free tier: no charge while you stay inside Google's free limits.",
               "openai": "Paid per use. A ChatGPT subscription does NOT include API use; only add billing if you decide to.",
               "anthropic": "Paid per use. A Claude subscription does NOT include API use; only add billing if you decide to."}
 
@@ -111,6 +112,7 @@ def engine_overview() -> dict:
     from .models import AIEngineConfig, AIProcessingLog
     cfg = AIEngineConfig.get()
     have, on = providers.configured_names(), decision.enabled_names(cfg)
+    fo = providers.free_only()
     since = timezone.now() - timedelta(days=30)
     rows = []
     for n in providers.PROVIDERS:
@@ -123,6 +125,8 @@ def engine_overview() -> dict:
         except providers.AIError:
             label = None
         rows.append({"name": n, "label": providers.LABELS[n], "configured": n in have, "enabled": n in on, "model": label,
+                     "free": not providers.PROVIDERS[n].paid, "blocked_by_free_only": fo and providers.PROVIDERS[n].paid and n in have,
+                     "quota_paused": decision.exhausted(n),
                      "is_primary": bool(on) and on[0] == n, "is_backup": cfg.backup_provider == n,
                      "requests_today": decision.used_today(n), "daily_limit": (cfg.daily_request_limits or {}).get(n),
                      "requests_30d": agg["calls"] or 0, "failed_30d": agg["failed"] or 0, "estimated_tokens_30d": chars // 4,
@@ -134,7 +138,8 @@ def engine_overview() -> dict:
         disagreement=Count("id", filter=Q(verification_status="ai_disagreement")), conflicting=Count("id", filter=Q(verification_status="conflicting_sources")),
         uncertain=Count("id", filter=Q(verification_status__in=["ai_suggested", "needs_manual_verification", "unreadable_question"])))
     return {"providers": rows, "multi_ready": len(on) >= 2,
-            "config": {"primary_provider": cfg.primary_provider, "backup_provider": cfg.backup_provider, "enabled_providers": cfg.enabled_providers,
+            "free_only": {"on": fo, "locked_by_server": bool(settings.FREE_ONLY_MODE)},
+            "config": {"free_only": cfg.free_only, "primary_provider": cfg.primary_provider, "backup_provider": cfg.backup_provider, "enabled_providers": cfg.enabled_providers,
                        "default_mode": cfg.default_mode, "max_research_attempts": cfg.max_research_attempts,
                        "daily_request_limits": cfg.daily_request_limits, "price_per_million_tokens": cfg.price_per_million_tokens},
             "stats": {"questions_with_ai_data": st["total"], "answered": st["answered"], "verified_with_sources": st["verified"], "ai_agreement": st["agreement"],

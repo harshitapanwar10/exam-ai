@@ -77,6 +77,7 @@ class BaseProvider:
     name = ""
     default_model = ""
     supports_sources = False
+    paid = False                        # True = pay-per-use API: blocked while FREE_ONLY_MODE is on
 
     def __init__(self, api_key, model="", base_url=""):
         self.api_key, self.model, self.base_url = api_key, model or self.default_model, base_url
@@ -363,6 +364,7 @@ def rank_openai_models(ids):
 
 class AnthropicProvider(BaseProvider):
     name = "anthropic"
+    paid = True
     default_model = ""                         # empty = ask Anthropic which models this key can use
     supports_sources = True
     _FALLBACK = "claude-haiku-4-5"             # only if the model list cannot be read
@@ -412,6 +414,7 @@ class AnthropicProvider(BaseProvider):
 class OpenAICompatibleProvider(BaseProvider):
     """Any OpenAI-style /chat/completions endpoint. No search sources, so answers stay 'AI Suggested'."""
     name = "openai"
+    paid = True
     default_model = ""                         # empty = ask the provider which models this key can use
     _FALLBACK = "gpt-4o-mini"                  # only if the model list cannot be read (e.g. a custom server without /models)
 
@@ -446,18 +449,37 @@ class OpenAICompatibleProvider(BaseProvider):
                         int((time.monotonic() - t0) * 1000))
 
 
+class FreeAIProvider(OpenAICompatibleProvider):
+    """An OpenAI-compatible service with a FREE tier / open-source model (Groq, OpenRouter ':free' models, Ollama...). Counted as free
+    because the owner configured it as such; the model must be named explicitly so a paid model is never picked by accident."""
+    name = "freeai"
+    paid = False
+
+    @property
+    def resolved_model(self):
+        if not self.model:
+            raise AIConfigurationError("FREEAI_MODEL is not set. Name the free/open-source model your service offers (see RENDER-FIX.md).")
+        return self.model
+
+    @property
+    def model_label(self):
+        return self.model or "not set (FREEAI_MODEL)"
+
+
 def model_label(provider):
     """Model name for display/logging WITHOUT any network call (Gemini resolves its model lazily)."""
     return getattr(provider, "model_label", None) or provider.model
 
 
-PROVIDERS = {"gemini": GeminiProvider, "anthropic": AnthropicProvider, "openai": OpenAICompatibleProvider}
-LABELS = {"gemini": "Google Gemini", "openai": "OpenAI (ChatGPT models)", "anthropic": "Anthropic Claude"}
+PROVIDERS = {"gemini": GeminiProvider, "freeai": FreeAIProvider, "openai": OpenAICompatibleProvider, "anthropic": AnthropicProvider}
+LABELS = {"gemini": "Google Gemini", "freeai": "Free open-source model (OpenAI-compatible service)", "openai": "OpenAI (ChatGPT models)", "anthropic": "Anthropic Claude"}
 
 
 def provider_settings(name):
     """(api_key, model, base_url) for one provider from the server settings. The old AI_PROVIDER/AI_API_KEY pair still works:
     AI_API_KEY is the key of whichever provider AI_PROVIDER names. Nothing here ever reaches the browser."""
+    if name == "freeai":
+        return (settings.FREEAI_API_KEY if settings.FREEAI_BASE_URL else ""), settings.FREEAI_MODEL, settings.FREEAI_BASE_URL
     legacy = (settings.AI_PROVIDER or "gemini").lower() == name
     key = getattr(settings, f"{name.upper()}_API_KEY", "") or (settings.AI_API_KEY if legacy else "")
     model = getattr(settings, f"{name.upper()}_MODEL", "") or (settings.AI_MODEL if legacy else "")
@@ -470,10 +492,30 @@ def configured_names():
     return [n for n in PROVIDERS if provider_settings(n)[0]]
 
 
+class AIFreeOnlyBlocked(AIConfigurationError):
+    """A paid provider was requested while FREE_ONLY_MODE is on. Nothing was sent."""
+
+
+def free_only() -> bool:
+    """True when paid providers must not be used. The environment lock (default ON) wins over the admin switch."""
+    if settings.FREE_ONLY_MODE:
+        return True
+    from .models import AIEngineConfig
+    return AIEngineConfig.get().free_only
+
+
+def usable_names():
+    """Configured providers that may actually be called right now (paid ones are dropped in free-only mode)."""
+    off = free_only()
+    return [n for n in configured_names() if not (off and PROVIDERS[n].paid)]
+
+
 def build_provider(name) -> BaseProvider:
     cls = PROVIDERS.get((name or "").lower())
     if cls is None:
         raise AIConfigurationError(f"Unknown AI provider '{name}'. Use one of: {', '.join(PROVIDERS)}.")
+    if cls.paid and free_only():
+        raise AIFreeOnlyBlocked(f"{LABELS[name]} is a paid service and EXAMAI is in free-only mode, so no request was sent.")
     key, model, base = provider_settings(name)
     if not key:
         raise AIConfigurationError(f"No API key for {LABELS[name]} is configured on the server.")
@@ -485,9 +527,12 @@ def get_provider() -> BaseProvider:
     name = (settings.AI_PROVIDER or "").lower()
     if name not in PROVIDERS:
         raise AIConfigurationError(f"Unknown AI_PROVIDER '{settings.AI_PROVIDER}'. Use one of: {', '.join(PROVIDERS)}.")
-    if not provider_settings(name)[0]:
-        others = configured_names()
+    if not provider_settings(name)[0] or (PROVIDERS[name].paid and free_only()):
+        others = usable_names()
         if others:
             return build_provider(others[0])
+        if provider_settings(name)[0]:
+            raise AIFreeOnlyBlocked(f"{LABELS[name]} is a paid service and EXAMAI is in free-only mode. Add a free provider (Gemini key in AI_API_KEY) or "
+                                    "ask the owner to allow paid providers.")
         raise AIConfigurationError("AI_API_KEY is not configured on the server.")
     return build_provider(name)

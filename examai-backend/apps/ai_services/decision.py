@@ -40,10 +40,27 @@ def limit_reached(name: str, config=None) -> bool:
     return bool(lim) and used_today(name) >= int(lim)
 
 
+COOLDOWN_MINUTES = 60
+
+
+def mark_exhausted(name: str):
+    """A free provider said 'limit reached': stop asking it for a while. We never move to a paid provider instead."""
+    cache.set(f"exhausted:{name}", timezone.now().isoformat(), COOLDOWN_MINUTES * 60)
+
+
+def exhausted(name: str) -> bool:
+    return cache.get(f"exhausted:{name}") is not None
+
+
+def clear_exhausted(name: str = ""):
+    for n in ([name] if name else list(providers.PROVIDERS)):
+        cache.delete(f"exhausted:{n}")
+
+
 def enabled_names(config=None) -> list[str]:
-    """Providers that have a key AND are switched on by the admin, primary first, then backup, then the rest."""
+    """Providers that have a key, may be used (free-only), AND are switched on by the admin: primary first, then backup, then the rest."""
     config = config or AIEngineConfig.get()
-    have = providers.configured_names()
+    have = providers.usable_names()
     on = [n for n in (config.enabled_providers or have) if n in have]
     order = [n for n in (config.primary_provider, config.backup_provider) if n in on]
     return order + [n for n in on if n not in order]
@@ -52,11 +69,17 @@ def enabled_names(config=None) -> list[str]:
 def pick_providers(mode: str, config=None):
     """-> (primary, [others]). 'others' is only filled in multi mode. Raises AIConfigurationError if nothing can answer."""
     config = config or AIEngineConfig.get()
-    names = [n for n in enabled_names(config) if not limit_reached(n, config)]
+    names = [n for n in enabled_names(config) if not limit_reached(n, config) and not exhausted(n)]
     if not names:
-        if providers.configured_names():
+        if any(exhausted(n) for n in enabled_names(config)):
+            raise providers.AIConfigurationError("The free AI quota is used up for now. EXAMAI paused it and did NOT switch to a paid service. "
+                                                 f"Your finished answers are kept; press 'Retry missing / failed' in about {COOLDOWN_MINUTES} minutes (free limits reset by the minute/day).")
+        if providers.usable_names():
             raise providers.AIConfigurationError("Every AI provider is switched off or has reached the daily limit set in the admin "
                                                  "settings. Change the settings or try again tomorrow.")
+        if providers.configured_names():
+            raise providers.AIFreeOnlyBlocked("Only paid AI providers have keys, and EXAMAI is in free-only mode, so nothing was sent. Add a free "
+                                              "provider (a Gemini key in AI_API_KEY).")
         return providers.get_provider(), []                  # raises the usual 'not configured' error
     primary = providers.build_provider(names[0])
     return primary, ([providers.build_provider(n) for n in names[1:]] if mode == "multi" else [])
@@ -97,6 +120,8 @@ def ask_others(others, batch, system, prompt, validate, *, job, paper, user, sta
                                          paper=paper, job=job, provider=p)
                 cleaned = validate(data, todo)
             except (providers.AIKeyError, providers.AIModelError, providers.AIRateLimitError) as e:
+                if isinstance(e, providers.AIRateLimitError):
+                    mark_exhausted(p.name)
                 s["failed"] += 1
                 s["error"] = str(e)[:200]
                 others.remove(p)                       # the next batches would fail the same way: stop asking this provider
