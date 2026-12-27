@@ -265,3 +265,12 @@ Students never pay in EXAMAI: there are no plans, credits, ads or payment code. 
 - **Free providers:** Gemini (your `AI_API_KEY`, within Google's free limits, which Google can change) and the optional **free open-source route**: any OpenAI-compatible service with a free tier. Set `FREEAI_BASE_URL`, `FREEAI_MODEL` (exact free model name) and `FREEAI_API_KEY`. EXAMAI cannot check that service's terms, so read them yourself.
 - **When a free quota runs out:** EXAMAI pauses that provider for 60 minutes, keeps every finished answer, shows a clear message and never switches to a paid provider. Press "Retry missing / failed" later and only the unanswered questions are asked.
 - **Migration:** `ai_services 0006` adds one column.
+
+## K. Maths check, date check, final statuses, resource dashboard (free-for-students phase 2)
+
+- **Calculation:** for arithmetic questions ("Simplify 12 + 15 × 3 − 8", "15% of 240", "square root of 196") EXAMAI reads the numbers from the question text itself and computes them with a whitelisted, exact-fraction evaluator (no `eval`). If exactly one option equals the result the answer is **Verified by calculation** and overrides a wrong AI answer. An expression written by the AI is only a consistency check and never upgrades a status.
+- **Current affairs:** questions that depend on "recent/current/latest/appointed…" or a recent year are **not** marked verified unless a supporting source carries a recent publication date (only some Tavily results have one; Wikipedia pages do not). Otherwise they stay AI suggestion/agreement and say why.
+- **Final statuses shown to students:** Verified with reliable sources · Verified by calculation · AI agreement – not independently verified · AI disagreement – manual review required · Insufficient evidence · Pending generation (no answer yet) · Generation failed (retry with "Retry missing / failed") · plus Conflicting sources / Unreadable question.
+- **Admin → AI Decision Engine:** cache reuse, stored answers, failed jobs, OCR usage, storage vs the 1 GB Supabase limit, paused providers with an "Ask it again now" button (free providers only), Tavily credits used.
+- **Hosting limits:** see `FREE-HOSTING-AUDIT.md`.
+- **Migration:** `questions 0005` (adds two status choices; no data changes).

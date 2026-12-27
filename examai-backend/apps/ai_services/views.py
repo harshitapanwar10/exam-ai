@@ -107,6 +107,20 @@ class EngineView(APIView):
         return Response(services.engine_overview())
 
 
+class EngineResumeView(APIView):
+    """Admin only: let a paused (free quota used up) provider be asked again now. It never enables a paid provider."""
+    permission_classes = [IsFullAdmin]
+    throttle_classes = []
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT}, tags=["ai"])
+    def post(self, request, name):
+        from . import decision, providers
+        if name not in providers.PROVIDERS:
+            raise Forbidden("Unknown provider.")
+        decision.clear_exhausted(name)
+        return Response({"ok": True, "provider": name})
+
+
 class EngineTestProviderView(APIView):
     """Admin only: one real request to one provider (so you see whether ITS key and model work). Never returns the key."""
     permission_classes = [IsFullAdmin]

@@ -52,6 +52,16 @@ def exhausted(name: str) -> bool:
     return cache.get(f"exhausted:{name}") is not None
 
 
+def paused_minutes_left(name: str) -> int:
+    """Minutes until a paused provider is asked again (0 when it is not paused)."""
+    from django.utils.dateparse import parse_datetime
+    raw = cache.get(f"exhausted:{name}")
+    t = parse_datetime(raw) if raw else None
+    if not t:
+        return 0
+    return max(0, int(COOLDOWN_MINUTES - (timezone.now() - t).total_seconds() // 60))
+
+
 def clear_exhausted(name: str = ""):
     for n in ([name] if name else list(providers.PROVIDERS)):
         cache.delete(f"exhausted:{n}")

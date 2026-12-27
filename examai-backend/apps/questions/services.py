@@ -88,7 +88,7 @@ def apply_answer(question, *, option, status, source, change_type, user=None, ex
     if decision is not None: answer.decision = decision
     if user is not None and status in (Status.OFFICIALLY_VERIFIED, Status.CORRECTED, Status.SOURCE_SUPPORTED):
         answer.verified_by, answer.verified_at = user, timezone.now()
-    elif status in (Status.AI_SUGGESTED, Status.AI_AGREEMENT, Status.AI_DISAGREEMENT, Status.NEEDS_MANUAL, Status.CONFLICTING):
+    elif status in (Status.GENERATION_FAILED, Status.AI_SUGGESTED, Status.AI_AGREEMENT, Status.AI_DISAGREEMENT, Status.NEEDS_MANUAL, Status.CONFLICTING):
         answer.verified_by = answer.verified_at = None
     answer.save()
     AnswerHistory.objects.create(question=question, old_option=old_option, new_option=option, old_status=old_status,

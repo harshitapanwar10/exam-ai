@@ -12,6 +12,7 @@ urlpatterns = [
     path("jobs/<uuid:job_id>/cancel/", views.CancelJobView.as_view()),
     path("engine/", views.EngineView.as_view()),
     path("engine/test/<str:name>/", views.EngineTestProviderView.as_view()),
+    path("engine/resume/<str:name>/", views.EngineResumeView.as_view()),
     path("status/", views.AIStatusView.as_view()),
     path("test-connection/", views.TestConnectionView.as_view()),
     path("usage/", views.UsageView.as_view()),

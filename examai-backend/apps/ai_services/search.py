@@ -267,7 +267,7 @@ def tavily_search(query, limit=5, job=None):
         url, text = r.get("url") or "", clean_text(r.get("content") or "")
         if url.startswith(("http://", "https://")) and text:
             out.append({"title": clean_text(r.get("title") or urlparse(url).hostname or url)[:200], "url": url, "text": text[:1400],
-                        "provider": "tavily"})
+                        "provider": "tavily", "date": str(r.get("published_date") or "")[:10]})
     out.sort(key=lambda d: not is_official(d["url"]))          # official / NCERT / government first (stable)
     return out
 

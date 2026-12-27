@@ -97,6 +97,8 @@ class CorrectAnswer(TimeStampedModel):
         CORRECTED = "corrected", "Corrected"
         CONFLICTING = "conflicting_sources", "Conflicting sources"      # sources point to a different option than the AI chose
         UNREADABLE = "unreadable_question", "Unreadable question"        # question/options could not be read, so nothing was guessed
+        CALCULATED = "calculated", "Verified by calculation"             # EXAMAI computed it itself with safe code from the question text
+        GENERATION_FAILED = "generation_failed", "Generation failed"      # the AI call for this question failed; retry later
         AI_AGREEMENT = "ai_agreement", "AI agreement"                    # several AIs chose the same option, no source page confirms it (NOT verified)
         AI_DISAGREEMENT = "ai_disagreement", "AI disagreement"           # the AIs chose different options and the research could not settle it
 
@@ -120,7 +122,7 @@ class CorrectAnswer(TimeStampedModel):
                                     related_name="verified_answers")
     verified_at = models.DateTimeField(null=True, blank=True)
 
-    TRUSTED = (Status.SOURCE_SUPPORTED, Status.OFFICIALLY_VERIFIED, Status.CORRECTED)
+    TRUSTED = (Status.SOURCE_SUPPORTED, Status.OFFICIALLY_VERIFIED, Status.CORRECTED, Status.CALCULATED)
 
     @property
     def is_trusted(self):

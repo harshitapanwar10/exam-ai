@@ -8,9 +8,10 @@ import { Alert, Async, Badge, Btn, Modal, PageHeader, Pager, useAsync, useToast 
 import { GenerateBar, aiErrorHelp, getMode, useAnswerStatus } from './answerKeyShared'
 
 const LABEL: Record<string, [string, 'ok' | 'warn' | 'gray' | 'bad']> = {
-  officially_verified: ['Officially verified', 'ok'], source_supported: ['Verified with sources', 'ok'], ai_suggested: ['AI suggestion – unverified', 'warn'],
-  needs_manual_verification: ['Needs manual review', 'gray'], disputed: ['Disputed', 'bad'], corrected: ['Corrected by you', 'ok'],
-  conflicting_sources: ['Conflicting sources', 'bad'], ai_agreement: ['AI agreement – not verified', 'warn'], ai_disagreement: ['AI disagreement', 'bad'], unreadable_question: ['Unreadable question', 'gray'] }
+  officially_verified: ['Officially verified', 'ok'], source_supported: ['Verified with reliable sources', 'ok'], calculated: ['Verified by calculation', 'ok'],
+  corrected: ['Corrected by you', 'ok'], ai_suggested: ['AI suggestion – not verified', 'warn'], ai_agreement: ['AI agreement – not independently verified', 'warn'],
+  ai_disagreement: ['AI disagreement – manual review required', 'bad'], needs_manual_verification: ['Insufficient evidence', 'gray'], disputed: ['Disputed', 'bad'],
+  conflicting_sources: ['Conflicting sources', 'bad'], unreadable_question: ['Unreadable question', 'gray'], generation_failed: ['Generation failed', 'bad'] }
 
 function confidence(s: number | null | undefined): [string, 'ok' | 'warn' | 'gray'] | null {
   if (s === null || s === undefined) return null
@@ -44,7 +45,7 @@ export default function AnswerKeyPage() {
       const a = q.answer, lab = a ? LABEL[a.verification_status] : null, conf = confidence(a?.ai_confidence_score), refs = q.references ?? []
       return <div key={q.id} className="q-card card">
         <div className="row spread"><label className="row" style={{ gap: '.5rem' }}><input type="checkbox" checked={sel.includes(q.id)} onChange={() => toggle(q.id)} aria-label={`Select question ${q.question_number}`} /><b>Q{q.question_number ?? '–'}</b></label>
-          <div className="pill-row">{a?.correct_option ? <Badge kind="ok">Answer: {a.correct_option}</Badge> : <Badge kind="gray">No answer</Badge>}
+          <div className="pill-row">{a?.correct_option ? <Badge kind="ok">Answer: {a.correct_option}</Badge> : <Badge kind="gray">Pending generation</Badge>}
             {lab && <Badge kind={lab[1]}>{lab[0]}</Badge>}{conf && <Badge kind={conf[1]}>{conf[0]}</Badge>}
             <button className="btn ghost sm" aria-label="Correct answer" onClick={() => setEdit(q)}><Pencil size={15} /></button></div></div>
         <div className="qtext" style={{ fontSize: '1rem', margin: '.4rem 0' }}>{pick(q)}</div>
@@ -77,11 +78,13 @@ const PNAME: Record<string, string> = { gemini: 'Gemini', openai: 'ChatGPT', ant
 /** AI agreement + expandable "AI comparison" / "Other options" panels (only when the decision engine recorded them). */
 function Decision({ q }: { q: Question }) {
   const d = q.answer?.decision, votes = Object.entries(d?.providers ?? {}), others = Object.entries(d?.other_options ?? {})
-  if (!d || (votes.length < 2 && others.length === 0)) return null
+  if (!d || (votes.length < 2 && others.length === 0 && !d.math && !d.date_check)) return null
   return <div className="small" style={{ marginTop: '.4rem' }}>
     {votes.length > 1 && <div className="row" style={{ gap: '.4rem', flexWrap: 'wrap' }}><b>AI agreement:</b>
       {votes.map(([n, v]) => <Badge key={n} kind={v.answer ? (d.agreement === 'agree' ? 'ok' : 'warn') : 'gray'}>{PNAME[n] ?? n}: {v.answer ?? 'not sure'}</Badge>)}</div>}
     {votes.length > 1 && d.agreement === 'agree' && !(q.references ?? []).length && <div className="muted">The AIs agree with each other, but that is not proof: no source page confirms it yet.</div>}
+    {d.math && <div className={d.math.source === 'question' ? '' : 'muted'}><b>Calculation:</b> {d.math.expression} = {d.math.value}{d.math.option ? ` → option ${d.math.option}` : ' (no option matches)'} <span className="muted">({d.math.source === 'question' ? 'worked out by EXAMAI from the question text, independent of the AI' : 'expression written by the AI, only used as a consistency check'})</span></div>}
+    {d.date_check && <div className={d.date_check.ok ? '' : 'muted'}><b>Current-affairs date check:</b> {d.date_check.note}</div>}
     {votes.length > 1 && <details><summary>AI comparison</summary><div className="stack-sm" style={{ marginTop: '.3rem' }}>
       {votes.map(([n, v]) => <div key={n}><b>{PNAME[n] ?? n}</b> {v.model && <span className="muted">({v.model})</span>} → {v.answer ?? 'not sure'}{v.confidence != null && <> · confidence {Math.round((v.confidence <= 1 ? v.confidence * 100 : v.confidence))}%</>}{v.explanation && <div className="muted">{v.explanation}</div>}</div>)}
       {d.judge?.provider && <div><b>Re-check by {PNAME[d.judge.provider] ?? d.judge.provider}:</b> {d.judge.answer ?? 'no answer'}</div>}

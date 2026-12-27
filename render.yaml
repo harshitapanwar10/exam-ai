@@ -1,3 +1,6 @@
+# !!! COST WARNING !!!  This blueprint is NOT the free setup. It declares PAID "starter" instances for the API and the worker.
+# Your live free site (exam-ai-ocr + exam-ai-1) was created by hand in the Render dashboard. Do NOT use "New > Blueprint" with this file
+# unless you intend to pay. See FREE-HOSTING-AUDIT.md for the free layout and its limits.
 # Render Blueprint for EXAMAI.  Database + private file storage live in Supabase; everything else runs on Render.
 #
 #   examai-harshita-api     Django REST API (Docker, Gunicorn, Tesseract OCR Hindi+English)

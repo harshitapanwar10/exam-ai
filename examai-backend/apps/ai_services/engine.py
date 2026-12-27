@@ -22,7 +22,7 @@ from apps.questions.models import AnswerHistory, CorrectAnswer, Question
 from apps.questions.services import add_reference, apply_answer, domain_of
 from apps.subjects.models import Subject, Topic
 
-from . import decision, providers, search
+from . import datecheck, decision, mathcheck, providers, search
 from .client import call_json
 from .models import AIJob
 
@@ -39,9 +39,10 @@ educational resources). When you used a source, list its full URL in "source_url
 - When you set needs_manual, put the reason in "short_explanation" (for example "options unreadable", "needs current data").
 - "confidence" is your own certainty from 0 to 1. It is not proof of correctness.
 - Keep explanations short and factual. Provide explanation_en and, when the question has Hindi text, explanation_hi.
+- For arithmetic/maths questions put ONE plain expression in "calculation" (numbers, + - * / ** ( ) and sqrt() only), else "". EXAMAI recomputes it with code.
 - "subject"/"topic": a short name or null. "difficulty": easy|medium|hard|null.
 Return ONLY a JSON object: {"answers":[{"id":<int>,"answer":"A"|null,"confidence":0.0,"needs_manual":false,\
-"explanation_en":"","explanation_hi":"","short_explanation":"","other_options":{"B":"why B is wrong"},"source_urls":[],"subject":null,"topic":null,"difficulty":null}]}"""
+"explanation_en":"","explanation_hi":"","short_explanation":"","other_options":{"B":"why B is wrong"},"calculation":"","source_urls":[],"subject":null,"topic":null,"difficulty":null}]}"""
 
 
 # ------------------------------------------------------------------ prompt + validation
@@ -118,6 +119,7 @@ def validate_answers(data, batch) -> dict:
             "short": str(item.get("short_explanation") or "")[:500],
             "urls": [u for u in (item.get("source_urls") or []) if isinstance(u, str)][:5],
             "quote": str(item.get("evidence_quote") or "")[:400],
+            "calc": str(item.get("calculation") or "")[:200],
             "other": {str(k).strip().upper(): str(v)[:300] for k, v in (item.get("other_options") or {}).items()
                       if isinstance(item.get("other_options"), dict) and str(k).strip().upper() in labels[i]} if isinstance(item.get("other_options"), dict) else {},
             "subject": item.get("subject") if isinstance(item.get("subject"), str) else None,
@@ -175,7 +177,7 @@ def _map_taxonomy(q, a, paper):
 
 
 @transaction.atomic
-def store_answer(q, a, provider_name, model, sources, paper=None, support=None, conflict=None, decision=None, agreement=None) -> str:
+def store_answer(q, a, provider_name, model, sources, paper=None, support=None, conflict=None, decision=None, agreement=None, calculated=False) -> str:
     """Returns the outcome bucket: source_supported | ai_suggested | needs_manual."""
     _map_taxonomy(q, a, paper)
     generated_by = f"{provider_name}:{model}"
@@ -189,6 +191,8 @@ def store_answer(q, a, provider_name, model, sources, paper=None, support=None, 
     refs = support if support is not None else grounded_references(a["urls"], sources)
     q.references.filter(added_by__isnull=True).delete()        # a regenerated answer replaces the previous AI references
     status = Status.SOURCE_SUPPORTED if refs else (Status.AI_AGREEMENT if agreement == "agree" else Status.AI_SUGGESTED)
+    if calculated and not conflict:
+        status = Status.CALCULATED
     if conflict:                                                # sources disagree with the AI: show both, decide nothing
         labels = ", ".join(sorted(conflict))
         refs = [r for l in sorted(conflict) for r in conflict[l]][:2] + list(refs)[:1]
@@ -200,10 +204,10 @@ def store_answer(q, a, provider_name, model, sources, paper=None, support=None, 
     apply_answer(q, option=a["answer"], status=status, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED, decision=decision,
                  generated_by=generated_by, confidence=a["confidence"], reason="AI generated",
                  explanation=_explanation(q, a), short_explanation=a["short"])
-    return {Status.SOURCE_SUPPORTED: "source_supported", Status.CONFLICTING: "needs_manual", Status.AI_DISAGREEMENT: "needs_manual"}.get(status, "ai_suggested")
+    return {Status.SOURCE_SUPPORTED: "source_supported", Status.CALCULATED: "source_supported", Status.CONFLICTING: "needs_manual", Status.AI_DISAGREEMENT: "needs_manual"}.get(status, "ai_suggested")
 
 
-UNCERTAIN = (Status.AI_SUGGESTED, Status.AI_AGREEMENT, Status.AI_DISAGREEMENT, Status.NEEDS_MANUAL, Status.CONFLICTING, Status.UNREADABLE)
+UNCERTAIN = (Status.GENERATION_FAILED, Status.AI_SUGGESTED, Status.AI_AGREEMENT, Status.AI_DISAGREEMENT, Status.NEEDS_MANUAL, Status.CONFLICTING, Status.UNREADABLE)
 
 
 def is_unreadable(q) -> bool:
@@ -226,6 +230,16 @@ def is_protected(q, force: bool) -> bool:
         return False
     return ans.verification_status in (Status.OFFICIALLY_VERIFIED, Status.CORRECTED, Status.DISPUTED) or \
         ans.answer_source in (Source.OFFICIAL_KEY, Source.UPLOADER_KEY, Source.MANUAL)
+
+
+def mark_failed(questions, reason):
+    """Questions whose AI call failed get the visible status 'Generation failed' (only if they have no usable answer yet)."""
+    for q in questions:
+        a = getattr(q, "answer", None)
+        if a is not None and a.correct_option:
+            continue
+        apply_answer(q, option=None, status=Status.GENERATION_FAILED, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
+                     reason=("Generation failed: " + reason)[:300], short_explanation="The AI request for this question failed. Press 'Retry missing / failed'.")
 
 
 # ------------------------------------------------------------------ the job
@@ -309,6 +323,7 @@ def run_job(job_id) -> AIJob:
         except (providers.AIProviderError, providers.AIInvalidResponse) as e:
             job.failed_batches += 1
             last_error = str(e)
+            mark_failed([q for _, q in batch], str(e))
             job.save(update_fields=["failed_batches", "updated_at"])
             continue
         other_votes = {}
@@ -351,7 +366,29 @@ def run_job(job_id) -> AIJob:
                     dstats["disagreed"] += 1
                     dstats["settled_by_sources" if a["answer"] else "unsettled"] += 1
             record["mode"] = mode
-            bucket = store_answer(q, a, who, model_name, result.sources, paper, support=support, conflict=conflict, decision=record, agreement=agreement)
+            calculated = False
+            m = mathcheck.check(q, a["answer"], a.get("calc", ""))
+            if m:
+                record["math"] = m
+                if m["source"] == "question" and m["option"]:                    # EXAMAI's own calculation from the question text
+                    calculated = True
+                    note = f"Calculated by EXAMAI: {m['expression']} = {m['value']} (option {m['option']})."
+                    if a["answer"] != m["option"]:
+                        note = f"The AI chose {a['answer'] or 'nothing'}, but the calculation gives option {m['option']}. " + note
+                        a = {**a, "answer": m["option"], "confidence": None, "short": note}
+                    a = {**a, "explanation_en": note + "\n\n" + (a.get("explanation_en") or "")}
+                    support, conflict = [], None
+                elif m["source"] == "ai" and a["answer"] and m["option"] and m["option"] != a["answer"]:
+                    note = "The AI's own calculation points to a different option than its answer, so no answer was trusted."
+                    a = {**a, "answer": None, "short": note, "explanation_en": note + "\n\n" + (a.get("explanation_en") or "")}
+                    support = []
+            if not calculated and support:
+                dc = datecheck.assess(q, support, docs)
+                if dc:
+                    record["date_check"] = dc
+                    if not dc["ok"]:
+                        support = []                                             # a time-sensitive fact without a recent dated source is not verified
+            bucket = store_answer(q, a, who, model_name, result.sources, paper, support=support, conflict=conflict, decision=record, agreement=agreement, calculated=calculated)
             setattr(job, bucket, getattr(job, bucket) + 1)
             job.processed += 1
         if retriever:

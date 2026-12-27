@@ -11,6 +11,8 @@ for (const [name, o] of [['desktop', { viewport: { width: 1280, height: 800 } }]
   await page.goto(BASE + '/app/papers'); await page.getByText('AI Flow Paper ' + name).first().click()
   await page.getByRole('link', { name: /OMR answer sheet/ }).click(); await page.waitForURL('**/omr')
   const rows = page.locator('.omr-row'); await rows.first().waitFor()
+  page.on('dialog', d => d.accept())
+  await page.getByRole('button', { name: /Clear all/ }).click(); await page.getByRole('button', { name: /Save answers/ }).click(); await page.getByText(/Saved \d|Nothing new/).first().waitFor()   // start from a clean sheet (re-runnable)
   await step('bubbles only for options that exist', async () => {
     const n = await rows.count(); for (let i = 0; i < n; i++) { const b = await rows.nth(i).locator('.omr-bubble').allInnerTexts(); if (b.length < 2 || b.length > 5 || b.includes('E') && b.length === 4) throw new Error('bad bubbles ' + b) } })
   await step('select one, switch, only one stays on', async () => {

@@ -4,7 +4,12 @@ import { errMsg } from '../../lib/util'
 import { Alert, Async, Badge, Btn, PageHeader, useAsync, useToast } from '../../components/ui'
 
 type Prov = { free: boolean; blocked_by_free_only: boolean; quota_paused: boolean; name: string; label: string; configured: boolean; enabled: boolean; model: string | null; is_primary: boolean; is_backup: boolean; requests_today: number; daily_limit: number | null; requests_30d: number; failed_30d: number; estimated_tokens_30d: number; estimated_cost_usd_30d: number | null; cost_note: string }
-type Overview = { free_only: { on: boolean; locked_by_server: boolean }; providers: Prov[]; multi_ready: boolean; config: { free_only: boolean; primary_provider: string; backup_provider: string; enabled_providers: string[]; default_mode: string; max_research_attempts: number; daily_request_limits: Record<string, number>; price_per_million_tokens: Record<string, number> };
+type Resources = { jobs_30d: Record<string, number>; failed_jobs: { id: string; paper: string; provider: string; error: string; failed_batches: number; processed: number; total: number; at: string }[];
+  cache: { ai_answers_reused_30d: number; ai_answers_asked_30d: number; search_cache_hits_30d: number; search_requests_30d: number; search_cache_days: number; answers_stored: number; answers_with_option: number; answers_trusted: number; answers_generation_failed: number };
+  ocr: { papers_30d: number; by_status: Record<string, number>; pages_30d: number; by_method: Record<string, number>; recent_errors: string[] };
+  storage: { uploaded_bytes: number; supabase_free_limit_bytes: number };
+  quota: { paused: Record<string, number>; cooldown_minutes: number; tavily: { enabled: boolean; used_this_month: number; monthly_budget: number }; wikipedia_enabled: boolean } }
+type Overview = { resources: Resources; free_only: { on: boolean; locked_by_server: boolean }; providers: Prov[]; multi_ready: boolean; config: { free_only: boolean; primary_provider: string; backup_provider: string; enabled_providers: string[]; default_mode: string; max_research_attempts: number; daily_request_limits: Record<string, number>; price_per_million_tokens: Record<string, number> };
   stats: Record<string, number>; search: { strategy: string; sources: string[] }; youtube: { configured: boolean } }
 const NAMES = ['gemini', 'freeai', 'openai', 'anthropic']
 
@@ -63,8 +68,32 @@ function Body({ d, reload, toast }: { d: Overview; reload: () => void; toast: (m
         <label className="field"><span className="flabel">Max re-checks per disputed question</span>
           <select className="input" value={cfg.max_research_attempts} onChange={e => setCfg({ ...cfg, max_research_attempts: Number(e.target.value) })}>{[1, 2, 3].map(n => <option key={n}>{n}</option>)}</select></label></div>
       <div><Btn variant="primary" busy={busy === 'save'} onClick={save}>Save settings</Btn></div></div>
+    <Resources r={d.resources} resume={async n => { try { await api(`/ai/engine/resume/${n}/`, { method: 'POST' }); toast('Provider resumed (free providers only)', 'ok'); reload() } catch (e) { toast(errMsg(e), 'err') } }} />
     <div className="card stack-sm"><b>Research sources</b>
       <div className="small">Web evidence: {d.search.sources.length ? d.search.sources.join(', ') : 'none'} (strategy: {d.search.strategy}). To test Gemini, Wikipedia and Google Search together, open any paper’s answer key and press “Test AI connection”.</div>
       <div className="small">YouTube API: {d.youtube.configured ? 'key found (video research arrives in the next phase)' : 'not configured (optional, free quota)'}.</div></div>
   </>
+}
+
+const mb = (b: number) => b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${(b / 1e6).toFixed(1)} MB`
+
+function Resources({ r, resume }: { r: Resources; resume: (n: string) => void }) {
+  const paused = Object.entries(r.quota.paused)
+  return <div className="stack">
+    {paused.length > 0 && <Alert kind="warn">{paused.map(([n, m]) => <div key={n} className="row spread"><span><b>{n}</b>: free quota used up, paused for about {m} more minute(s). EXAMAI will not switch to a paid provider.</span><Btn className="sm" onClick={() => resume(n)}>Ask it again now</Btn></div>)}</Alert>}
+    <div className="grid-auto">
+      <div className="card stat"><div><b>{r.cache.ai_answers_reused_30d}</b><span>AI answers reused from cache (30 days) of {r.cache.ai_answers_asked_30d} asked</span></div></div>
+      <div className="card stat"><div><b>{r.cache.search_cache_hits_30d}</b><span>web searches served from cache ({r.cache.search_requests_30d} real requests)</span></div></div>
+      <div className="card stat"><div><b>{r.cache.answers_with_option}</b><span>stored answers ({r.cache.answers_trusted} verified, {r.cache.answers_generation_failed} failed)</span></div></div>
+      <div className="card stat"><div><b>{mb(r.storage.uploaded_bytes)}</b><span>uploaded papers (Supabase free storage: {mb(r.storage.supabase_free_limit_bytes)})</span></div></div></div>
+    <div className="card stack-sm"><b>Background jobs (30 days)</b>
+      <div className="small muted">{Object.keys(r.jobs_30d).length ? Object.entries(r.jobs_30d).map(([k, v]) => `${k}: ${v}`).join(' · ') : 'No answer-generation jobs yet.'}</div>
+      {r.failed_jobs.length > 0 ? r.failed_jobs.map(j => <div key={j.id} className="card flat small"><b>{j.paper}</b> <span className="muted">({j.provider || 'no provider'}, {j.processed}/{j.total} done, {j.failed_batches} failed batch(es))</span><div style={{ color: 'var(--bad)' }}>{j.error || 'Some batches failed.'}</div></div>)
+        : <div className="small muted">No failed jobs.</div>}</div>
+    <div className="card stack-sm"><b>OCR and PDF processing (30 days)</b>
+      <div className="small">{r.ocr.papers_30d} paper(s), {r.ocr.pages_30d} page(s). By status: {Object.entries(r.ocr.by_status).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}. By method: {Object.entries(r.ocr.by_method).map(([k, v]) => `${k} ${v}`).join(', ') || '—'}.</div>
+      {r.ocr.recent_errors.map((e, i) => <div key={i} className="small" style={{ color: 'var(--bad)' }}>{e}</div>)}<div className="tiny muted">OCR uses free open-source Tesseract on your own Render server, so it has no per-page charge.</div></div>
+    <div className="card stack-sm"><b>Search quotas</b>
+      <div className="small">Wikipedia: {r.quota.wikipedia_enabled ? 'on (free, no key)' : 'off'} · Tavily: {r.quota.tavily.enabled ? `${r.quota.tavily.used_this_month} of ${r.quota.tavily.monthly_budget} free credits used this month` : 'not configured (optional)'} · Pause after a free limit is hit: {r.quota.cooldown_minutes} minutes.</div></div>
+  </div>
 }

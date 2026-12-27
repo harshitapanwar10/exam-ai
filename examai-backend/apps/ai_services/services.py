@@ -137,7 +137,7 @@ def engine_overview() -> dict:
         verified=Count("id", filter=Q(verification_status="source_supported")), agreement=Count("id", filter=Q(verification_status="ai_agreement")),
         disagreement=Count("id", filter=Q(verification_status="ai_disagreement")), conflicting=Count("id", filter=Q(verification_status="conflicting_sources")),
         uncertain=Count("id", filter=Q(verification_status__in=["ai_suggested", "needs_manual_verification", "unreadable_question"])))
-    return {"providers": rows, "multi_ready": len(on) >= 2,
+    return {"resources": resource_overview(), "providers": rows, "multi_ready": len(on) >= 2,
             "free_only": {"on": fo, "locked_by_server": bool(settings.FREE_ONLY_MODE)},
             "config": {"free_only": cfg.free_only, "primary_provider": cfg.primary_provider, "backup_provider": cfg.backup_provider, "enabled_providers": cfg.enabled_providers,
                        "default_mode": cfg.default_mode, "max_research_attempts": cfg.max_research_attempts,
@@ -149,13 +149,59 @@ def engine_overview() -> dict:
             "youtube": {"configured": bool(settings.YOUTUBE_API_KEY)}}
 
 
+def resource_overview() -> dict:
+    """Admin 'resource management' numbers: cache, failed jobs, OCR, quota pauses, storage. No secrets, no personal data."""
+    from datetime import timedelta
+    from django.db.models import Count, Q, Sum
+    from django.utils import timezone
+    from apps.question_papers.models import UploadedPaper
+    from apps.questions.models import CorrectAnswer
+    from . import decision, search
+    from .models import AIJob, AIProcessingLog
+    now = timezone.now()
+    since = now - timedelta(days=30)
+    jobs = AIJob.objects.filter(created_at__gte=since)
+    by_status = {r["status"]: r["n"] for r in jobs.values("status").annotate(n=Count("id"))}
+    failed = [{"id": str(j.pk), "paper": j.paper.title, "provider": j.provider, "error": (j.error or "")[:240], "failed_batches": j.failed_batches,
+               "processed": j.processed, "total": j.total, "at": (j.finished_at or j.updated_at).isoformat()}
+              for j in AIJob.objects.filter(Q(status="failed") | Q(failed_batches__gt=0), created_at__gte=since).select_related("paper").order_by("-created_at")[:10]]
+    vote_cached = search_cached = search_requests = ai_asked = 0
+    for ds, ss in jobs.values_list("decision_stats", "search_stats"):
+        for v in ((ds or {}).get("providers") or {}).values():
+            vote_cached += v.get("cached", 0) or 0
+            ai_asked += v.get("asked", 0) or 0
+        for v in ((ss or {}).get("by_source") or {}).values():
+            search_cached += v.get("cached", 0) or 0
+            search_requests += v.get("requests", 0) or 0
+    answers = CorrectAnswer.objects.aggregate(total=Count("id"), with_option=Count("id", filter=Q(correct_option__isnull=False)),
+                                              trusted=Count("id", filter=Q(verification_status__in=["source_supported", "officially_verified", "corrected", "calculated"])),
+                                              failed=Count("id", filter=Q(verification_status="generation_failed")))
+    papers = UploadedPaper.objects.filter(created_at__gte=since)
+    ocr = {"papers_30d": papers.count(), "by_status": {r["status"]: r["n"] for r in papers.values("status").annotate(n=Count("id"))},
+           "pages_30d": papers.aggregate(s=Sum("page_count"))["s"] or 0,
+           "by_method": {(r["extraction_method"] or "unknown"): r["n"] for r in papers.values("extraction_method").annotate(n=Count("id"))},
+           "recent_errors": list(papers.filter(status="failed").exclude(error_message="").order_by("-created_at").values_list("error_message", flat=True)[:5])}
+    tavily_used = AIProcessingLog.objects.filter(feature="search_tavily", created_at__gte=now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)).count()
+    return {"jobs_30d": by_status, "failed_jobs": failed,
+            "cache": {"ai_answers_reused_30d": vote_cached, "ai_answers_asked_30d": ai_asked, "search_cache_hits_30d": search_cached,
+                      "search_requests_30d": search_requests, "search_cache_days": settings.AI_SEARCH_CACHE_DAYS,
+                      "answers_stored": answers["total"], "answers_with_option": answers["with_option"], "answers_trusted": answers["trusted"],
+                      "answers_generation_failed": answers["failed"]},
+            "ocr": ocr,
+            "storage": {"uploaded_bytes": UploadedPaper.objects.aggregate(s=Sum("file_size"))["s"] or 0, "supabase_free_limit_bytes": 10 ** 9},
+            "quota": {"paused": {n: decision.paused_minutes_left(n) for n in providers.PROVIDERS if decision.paused_minutes_left(n)},
+                      "cooldown_minutes": decision.COOLDOWN_MINUTES,
+                      "tavily": {"enabled": bool(settings.TAVILY_API_KEY), "used_this_month": tavily_used, "monthly_budget": settings.AI_TAVILY_MONTHLY_BUDGET},
+                      "wikipedia_enabled": settings.AI_SEARCH_WIKIPEDIA}}
+
+
 def paper_answer_summary(paper) -> dict:
     """Counts for the answer-key page header."""
     from apps.questions.models import CorrectAnswer
     S = CorrectAnswer.Status
     qs = paper.questions.filter(is_duplicate=False).select_related("answer")
     out = {"total": 0, "with_answer": 0, "ai_suggested": 0, "source_supported": 0, "verified_or_corrected": 0, "needs_manual": 0, "no_answer": 0,
-           "conflicting": 0, "unreadable": 0, "ai_agreement": 0, "ai_disagreement": 0}
+           "conflicting": 0, "unreadable": 0, "ai_agreement": 0, "ai_disagreement": 0, "failed": 0, "calculated": 0}
     for q in qs:
         out["total"] += 1
         a = getattr(q, "answer", None)
@@ -163,6 +209,8 @@ def paper_answer_summary(paper) -> dict:
             out["no_answer"] += 1
         elif a.verification_status == S.UNREADABLE:
             out["unreadable"] += 1
+        elif a.verification_status == S.GENERATION_FAILED:
+            out["failed"] += 1
         elif a.verification_status == S.AI_DISAGREEMENT:
             out["ai_disagreement"] += 1
         elif not a.correct_option:
@@ -173,6 +221,8 @@ def paper_answer_summary(paper) -> dict:
                 out["ai_suggested"] += 1
             elif a.verification_status == S.AI_AGREEMENT:
                 out["ai_agreement"] += 1
+            elif a.verification_status == S.CALCULATED:
+                out["calculated"] += 1
             elif a.verification_status == S.SOURCE_SUPPORTED:
                 out["source_supported"] += 1
             elif a.verification_status == S.CONFLICTING:

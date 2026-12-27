@@ -102,7 +102,8 @@ def test_provider_failure_marks_job_failed_and_partial_failure_completes(auth, s
     j = AIJob.objects.get()
     assert j.status == "failed" and "quota" in j.error and j.failed_batches == 1
     assert student.notifications.filter(type="answers_ready", title="Answer generation failed").exists()
-    assert not CorrectAnswer.objects.exists()                       # nothing invented
+    assert not CorrectAnswer.objects.filter(correct_option__isnull=False).exists()      # nothing invented (questions are only flagged 'generation failed')
+    assert set(CorrectAnswer.objects.values_list('verification_status', flat=True)) == {'generation_failed'}
     # partial: first batch OK, second fails
     AIJob.objects.all().delete(); settings.AI_ANSWER_BATCH_SIZE = 2
     state = {"n": 0}
