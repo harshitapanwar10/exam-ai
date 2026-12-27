@@ -239,3 +239,19 @@ Not used: Google Custom Search (closing 1 Jan 2027, closed to new users), Brave 
 **Optional Tavily setup.** Create a free account at tavily.com (no card), copy the API key, then Render → `exam-ai-ocr` → Environment → add `TAVILY_API_KEY` → Save. Skip this if you only want Wikipedia. Redeploy **exam-ai-ocr** after adding it.
 
 **Other settings (all optional):** `AI_SEARCH_MODE` (`auto`; `off` switches searching off; `grounding` uses only the provider's own search), `AI_SEARCH_WIKIPEDIA` (`True`), `AI_SEARCH_CACHE_DAYS` (7).
+
+
+## I. Multi-AI Answer Decision Maker (Phase A: engine + admin settings API)
+
+**What it does.** For each question EXAMAI can ask several AI providers on their own, then compare. Three modes (set per run, or the admin default):
+- **Fast**: one provider, no web search.
+- **Research** (default): one provider + free Wikipedia/Tavily evidence; a source link appears only if a page really supports the chosen option.
+- **Multi-AI**: every enabled provider answers independently. Same answer from all = **AI agreement** (shown as *not verified* unless a page supports it). Different answers = the engine researches each disputed option, asks a judge again with that evidence, and accepts the judge's choice only if a source page supports it; otherwise the question is **AI disagreement** and stays for manual review. It never decides by majority vote.
+
+**Keys (all optional; Render → `exam-ai-ocr` → Environment).** Your existing `AI_API_KEY` keeps working as the Gemini key. To add more providers add `OPENAI_API_KEY` and/or `ANTHROPIC_API_KEY`. Keys live only in Render, never in the database or the website. Multi-AI needs at least two providers with keys.
+
+**Cost.** Gemini free tier = no charge within Google's limits. OpenAI and Claude API calls are **paid per use** and are separate from ChatGPT/Claude subscriptions (OpenAI only gives free monthly API credits to paid Pro/Business plans, if linked to an API account). Nothing paid is switched on unless you add those keys. The admin settings API supports a per-provider daily request limit and an enable/disable switch.
+
+**Admin API (Phase A).** `GET/PATCH /api/v1/ai/engine/` (primary, backup, enabled providers, default mode, max research attempts, daily limits, price per 1M tokens for cost estimates) and `POST /api/v1/ai/engine/test/<gemini|openai|anthropic>/` (one real request). The screens for these arrive in the next phase.
+
+**Migrations** (run automatically): `questions 0004`, `ai_services 0005` - they only add columns/tables.

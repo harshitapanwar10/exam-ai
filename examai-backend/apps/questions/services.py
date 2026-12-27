@@ -68,7 +68,7 @@ def add_reference(question, *, title, url="", source_type=None, added_by=None, d
 # ------------------------------------------------------------------ the single answer-writing path
 @transaction.atomic
 def apply_answer(question, *, option, status, source, change_type, user=None, explanation=None,
-                 short_explanation=None, confidence=None, generated_by="", reason=""):
+                 short_explanation=None, confidence=None, generated_by="", reason="", decision=None):
     if option is not None and not question.options.filter(label=option).exists():
         raise DomainError(f"Option {option} does not exist for this question.", "invalid_option")
     if status == Status.OFFICIALLY_VERIFIED and not question.references.filter(is_official=True).exists():
@@ -85,9 +85,10 @@ def apply_answer(question, *, option, status, source, change_type, user=None, ex
     if short_explanation is not None: answer.short_explanation = short_explanation
     if confidence is not None: answer.ai_confidence_score = max(0.0, min(1.0, float(confidence)))
     if generated_by: answer.generated_by = generated_by[:100]
+    if decision is not None: answer.decision = decision
     if user is not None and status in (Status.OFFICIALLY_VERIFIED, Status.CORRECTED, Status.SOURCE_SUPPORTED):
         answer.verified_by, answer.verified_at = user, timezone.now()
-    elif status in (Status.AI_SUGGESTED, Status.NEEDS_MANUAL):
+    elif status in (Status.AI_SUGGESTED, Status.AI_AGREEMENT, Status.AI_DISAGREEMENT, Status.NEEDS_MANUAL, Status.CONFLICTING):
         answer.verified_by = answer.verified_at = None
     answer.save()
     AnswerHistory.objects.create(question=question, old_option=old_option, new_option=option, old_status=old_status,

@@ -43,7 +43,7 @@ class AnswerSerializer(serializers.ModelSerializer):
     class Meta:
         model = CorrectAnswer
         fields = ["correct_option", "explanation", "short_explanation", "answer_source", "ai_confidence_score",
-                  "verification_status", "generated_by", "verified_at"]
+                  "verification_status", "generated_by", "verified_at", "decision"]
         read_only_fields = fields
 
 

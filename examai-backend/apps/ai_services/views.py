@@ -12,8 +12,8 @@ from apps.questions.serializers import QuestionSerializer
 from apps.questions.services import can_edit_question
 
 from . import assistant, quota, services
-from .models import AIJob
-from .serializers import (AIJobSerializer, AskSerializer, ConceptSerializer, ExplainMCQSerializer, GenerateAnswersSerializer,
+from .models import AIEngineConfig, AIJob
+from .serializers import (AIJobSerializer, EngineConfigSerializer, AskSerializer, ConceptSerializer, ExplainMCQSerializer, GenerateAnswersSerializer,
                           SimilarMCQSerializer, TopicQuestionsSerializer, RecommendSerializer, AnalyzeMistakesSerializer)
 
 from rest_framework.generics import get_object_or_404
@@ -40,7 +40,7 @@ class GenerateAnswersView(_AI):
         paper = get_object_or_404(papers_visible_to(request.user), pk=paper_id)
         d = s.validated_data
         job = services.start_answer_job(paper, request.user, force=d["force"], question_ids=d.get("question_ids"), only_missing=d["only_missing"],
-                                        only_uncertain=d["only_uncertain"])
+                                        only_uncertain=d["only_uncertain"], mode=d.get("mode", ""))
         return Response(AIJobSerializer(job).data, status=202)
 
 
@@ -81,6 +81,46 @@ class JobViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         u = self.request.user
         from apps.core.permissions import is_full_admin
         return qs if is_full_admin(u) else qs.filter(requested_by=u)
+
+
+class EngineView(APIView):
+    """Admin only: read / change how the decision engine chooses providers. Keys stay in the server environment."""
+    permission_classes = [IsFullAdmin]
+    throttle_classes = []
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT}, tags=["ai"])
+    def get(self, request):
+        return Response(services.engine_overview())
+
+    @extend_schema(request=EngineConfigSerializer, responses={200: OpenApiTypes.OBJECT}, tags=["ai"])
+    def patch(self, request):
+        s = EngineConfigSerializer(data=request.data, partial=True)
+        s.is_valid(raise_exception=True)
+        cfg = AIEngineConfig.get()
+        for k, v in s.validated_data.items():
+            setattr(cfg, k, v)
+        cfg.save()
+        return Response(services.engine_overview())
+
+
+class EngineTestProviderView(APIView):
+    """Admin only: one real request to one provider (so you see whether ITS key and model work). Never returns the key."""
+    permission_classes = [IsFullAdmin]
+    throttle_classes = []
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT}, tags=["ai"])
+    def post(self, request, name):
+        from . import providers
+        if name not in providers.PROVIDERS:
+            raise Forbidden("Unknown provider.")
+        try:
+            res = providers.build_provider(name).check()
+            return Response({"ok": True, "provider": name, "model": res["model"], "latency_ms": res["latency_ms"],
+                             "message": f"{providers.LABELS[name]} answered a real request."})
+        except providers.AIConfigurationError as e:
+            return Response({"ok": False, "provider": name, "code": "not_configured", "message": str(e)})
+        except providers.AIError as e:
+            return Response({"ok": False, "provider": name, "code": type(e).__name__, "message": str(e)})
 
 
 class CancelJobView(APIView):

@@ -322,13 +322,72 @@ class GeminiProvider(BaseProvider):
                 "models_available": len(names)}
 
 
+
+_LISTED = {}                                      # (provider, sha256(key)[:16], base) -> (timestamp, [model ids])
+
+
+def _listed(provider, ids_fn):
+    """Model ids this key can use, cached for an hour. [] when the list cannot be read (the caller then uses its fallback)."""
+    import hashlib
+    k = (provider.name, hashlib.sha256(provider.api_key.encode()).hexdigest()[:16], provider.base_url)
+    hit = _LISTED.get(k)
+    if hit and time.monotonic() - hit[0] < _MODEL_CACHE_TTL:
+        return hit[1]
+    try:
+        ids = ids_fn()
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        ids = []
+    if ids:
+        _LISTED[k] = (time.monotonic(), ids)
+    return ids
+
+
+def rank_claude_models(ids):
+    """Cheapest sensible first: newest Haiku, then newest Sonnet, then the rest (Opus last - it is the most expensive)."""
+    def key(n):
+        low = n.lower()
+        return (0 if "haiku" in low else 1 if "sonnet" in low else 3 if "opus" in low else 2, tuple(-ord(c) for c in n))
+    return sorted(ids, key=key)
+
+
+_OPENAI_SKIP = ("embedding", "whisper", "tts", "dall-e", "image", "audio", "realtime", "transcribe", "moderation", "search",
+                "codex", "instruct", "davinci", "babbage", "computer", "-vision", "sora", "omni-moderation", "deep-research")
+
+
+def rank_openai_models(ids):
+    """Chat models only; small/cheap ones (mini, nano) first, newest first within a group."""
+    good = [n for n in ids if n.lower().startswith(("gpt-", "o")) and not any(w in n.lower() for w in _OPENAI_SKIP)
+            and not re.search(r"-\d{4}-\d{2}-\d{2}$", n)]                 # dated snapshots are skipped, the plain alias is kept
+    return sorted(good, key=lambda n: (0 if ("mini" in n.lower() or "nano" in n.lower()) else 1, tuple(-ord(c) for c in n)))
+
+
 class AnthropicProvider(BaseProvider):
     name = "anthropic"
-    default_model = "claude-sonnet-4-5"
+    default_model = ""                         # empty = ask Anthropic which models this key can use
     supports_sources = True
+    _FALLBACK = "claude-haiku-4-5"             # only if the model list cannot be read
+
+    def _ids(self):
+        r = requests.get("https://api.anthropic.com/v1/models?limit=100", headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01"},
+                         timeout=min(30, settings.AI_TIMEOUT_SECONDS))
+        if r.status_code in (401, 403):
+            raise ValueError("key")
+        r.raise_for_status()
+        return [m["id"] for m in r.json().get("data", []) if isinstance(m.get("id"), str)]
+
+    @property
+    def resolved_model(self):
+        if self.model:
+            return self.model
+        ranked = rank_claude_models(_listed(self, self._ids))
+        return ranked[0] if ranked else self._FALLBACK
+
+    @property
+    def model_label(self):
+        return self.model or "automatic (newest Claude Haiku available to your key)"
 
     def generate(self, system, prompt, *, search=False):
-        payload = {"model": self.model, "max_tokens": 4096, "temperature": 0.1, "system": system,
+        payload = {"model": self.resolved_model, "max_tokens": 4096, "temperature": 0.1, "system": system,
                    "messages": [{"role": "user", "content": prompt}]}
         if search:
             payload["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}]
@@ -347,17 +406,35 @@ class AnthropicProvider(BaseProvider):
                 for r in block["content"]:
                     if r.get("url") and r["url"] not in seen:
                         seen.add(r["url"]); sources.append({"title": r.get("title", ""), "url": r["url"]})
-        return AIResult(text, sources, data.get("model", self.model), int((time.monotonic() - t0) * 1000))
+        return AIResult(text, sources, data.get("model", self.resolved_model), int((time.monotonic() - t0) * 1000))
 
 
 class OpenAICompatibleProvider(BaseProvider):
     """Any OpenAI-style /chat/completions endpoint. No search sources, so answers stay 'AI Suggested'."""
     name = "openai"
-    default_model = "gpt-4o-mini"
+    default_model = ""                         # empty = ask the provider which models this key can use
+    _FALLBACK = "gpt-4o-mini"                  # only if the model list cannot be read (e.g. a custom server without /models)
+
+    def _ids(self):
+        base = (self.base_url or "https://api.openai.com/v1").rstrip("/")
+        r = requests.get(f"{base}/models", headers={"Authorization": f"Bearer {self.api_key}"}, timeout=min(30, settings.AI_TIMEOUT_SECONDS))
+        r.raise_for_status()
+        return [m["id"] for m in r.json().get("data", []) if isinstance(m.get("id"), str)]
+
+    @property
+    def resolved_model(self):
+        if self.model:
+            return self.model
+        ranked = rank_openai_models(_listed(self, self._ids))
+        return ranked[0] if ranked else self._FALLBACK
+
+    @property
+    def model_label(self):
+        return self.model or "automatic (small OpenAI model available to your key)"
 
     def generate(self, system, prompt, *, search=False):
         base = (self.base_url or "https://api.openai.com/v1").rstrip("/")
-        payload = {"model": self.model, "temperature": 0.1, "response_format": {"type": "json_object"},
+        payload = {"model": self.resolved_model, "temperature": 0.1, "response_format": {"type": "json_object"},
                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
         t0 = time.monotonic()
         data = self._post(f"{base}/chat/completions",
@@ -365,7 +442,7 @@ class OpenAICompatibleProvider(BaseProvider):
         choices = data.get("choices") or []
         if not choices:
             raise AIProviderError("The AI provider returned no choices.")
-        return AIResult((choices[0].get("message") or {}).get("content") or "", [], data.get("model", self.model),
+        return AIResult((choices[0].get("message") or {}).get("content") or "", [], data.get("model", self.resolved_model),
                         int((time.monotonic() - t0) * 1000))
 
 
@@ -375,13 +452,42 @@ def model_label(provider):
 
 
 PROVIDERS = {"gemini": GeminiProvider, "anthropic": AnthropicProvider, "openai": OpenAICompatibleProvider}
+LABELS = {"gemini": "Google Gemini", "openai": "OpenAI (ChatGPT models)", "anthropic": "Anthropic Claude"}
+
+
+def provider_settings(name):
+    """(api_key, model, base_url) for one provider from the server settings. The old AI_PROVIDER/AI_API_KEY pair still works:
+    AI_API_KEY is the key of whichever provider AI_PROVIDER names. Nothing here ever reaches the browser."""
+    legacy = (settings.AI_PROVIDER or "gemini").lower() == name
+    key = getattr(settings, f"{name.upper()}_API_KEY", "") or (settings.AI_API_KEY if legacy else "")
+    model = getattr(settings, f"{name.upper()}_MODEL", "") or (settings.AI_MODEL if legacy else "")
+    base = (settings.OPENAI_BASE_URL or (settings.AI_BASE_URL if legacy else "")) if name == "openai" else (settings.AI_BASE_URL if legacy and name != "gemini" else "")
+    return key, model, base
+
+
+def configured_names():
+    """Providers that have an API key on the server (a key being present does not prove that it works)."""
+    return [n for n in PROVIDERS if provider_settings(n)[0]]
+
+
+def build_provider(name) -> BaseProvider:
+    cls = PROVIDERS.get((name or "").lower())
+    if cls is None:
+        raise AIConfigurationError(f"Unknown AI provider '{name}'. Use one of: {', '.join(PROVIDERS)}.")
+    key, model, base = provider_settings(name)
+    if not key:
+        raise AIConfigurationError(f"No API key for {LABELS[name]} is configured on the server.")
+    return cls(key, model, base)
 
 
 def get_provider() -> BaseProvider:
+    """The default provider for single-provider work (assistant, fast mode): the admin's primary if configured, else AI_PROVIDER."""
     name = (settings.AI_PROVIDER or "").lower()
-    cls = PROVIDERS.get(name)
-    if cls is None:
+    if name not in PROVIDERS:
         raise AIConfigurationError(f"Unknown AI_PROVIDER '{settings.AI_PROVIDER}'. Use one of: {', '.join(PROVIDERS)}.")
-    if not settings.AI_API_KEY:
+    if not provider_settings(name)[0]:
+        others = configured_names()
+        if others:
+            return build_provider(others[0])
         raise AIConfigurationError("AI_API_KEY is not configured on the server.")
-    return cls(settings.AI_API_KEY, settings.AI_MODEL, settings.AI_BASE_URL)
+    return build_provider(name)

@@ -17,7 +17,7 @@ def usable_answer(question, allow_unverified: bool):
         return None
     if ans.verification_status in ans.TRUSTED:
         return ans
-    if ans.verification_status == Status.AI_SUGGESTED and allow_unverified:
+    if ans.verification_status in (Status.AI_SUGGESTED, Status.AI_AGREEMENT) and allow_unverified:
         return ans
     return None
 

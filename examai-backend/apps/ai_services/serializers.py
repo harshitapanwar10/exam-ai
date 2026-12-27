@@ -52,7 +52,7 @@ class AIJobSerializer(serializers.ModelSerializer):
     class Meta:
         model = AIJob
         fields = ["id", "paper", "status", "force", "total", "processed", "source_supported", "ai_suggested", "needs_manual",
-                  "skipped", "failed_batches", "only_missing", "only_uncertain", "question_ids", "provider", "model", "error", "progress_percent", "search_stats", "search_status", "search_message", "started_at", "finished_at",
+                  "skipped", "failed_batches", "only_missing", "only_uncertain", "question_ids", "provider", "model", "error", "progress_percent", "search_stats", "mode", "decision_stats", "search_status", "search_message", "started_at", "finished_at",
                   "created_at"]
         read_only_fields = fields
 
@@ -60,11 +60,49 @@ class AIJobSerializer(serializers.ModelSerializer):
         return 100 if o.status in ("completed", "failed") else (int(o.processed * 100 / o.total) if o.total else 0)
 
 
+class EngineConfigSerializer(serializers.Serializer):
+    """Admin choices for the decision engine. Providers must be one of gemini | openai | anthropic. No keys here."""
+    PROVIDERS = ["gemini", "openai", "anthropic"]
+    primary_provider = serializers.CharField(allow_blank=True, required=False, max_length=20, help_text="gemini | openai | anthropic | empty")
+    backup_provider = serializers.CharField(allow_blank=True, required=False, max_length=20, help_text="gemini | openai | anthropic | empty")
+    enabled_providers = serializers.ListField(child=serializers.CharField(max_length=20), required=False, max_length=3)
+    default_mode = serializers.CharField(required=False, max_length=10, help_text="fast | research | multi")
+
+    def _one(self, v):
+        if v and v not in self.PROVIDERS:
+            raise serializers.ValidationError(f"Choose one of: {', '.join(self.PROVIDERS)}")
+        return v
+
+    validate_primary_provider = validate_backup_provider = _one
+
+    def validate_enabled_providers(self, v):
+        for x in v:
+            self._one(x)
+        return list(dict.fromkeys(v))
+
+    def validate_default_mode(self, v):
+        if v not in ("fast", "research", "multi"):
+            raise serializers.ValidationError("Choose fast, research or multi.")
+        return v
+    max_research_attempts = serializers.IntegerField(min_value=1, max_value=3, required=False)
+    daily_request_limits = serializers.DictField(child=serializers.IntegerField(min_value=1, max_value=1000000), required=False)
+    price_per_million_tokens = serializers.DictField(child=serializers.FloatField(min_value=0, max_value=1000), required=False)
+
+    def validate_daily_request_limits(self, v):
+        bad = set(v) - set(self.PROVIDERS)
+        if bad:
+            raise serializers.ValidationError(f"Unknown provider(s): {', '.join(sorted(bad))}")
+        return v
+
+    validate_price_per_million_tokens = validate_daily_request_limits
+
+
 class GenerateAnswersSerializer(serializers.Serializer):
     force = serializers.BooleanField(default=False)
     question_ids = serializers.ListField(child=serializers.UUIDField(), required=False, max_length=300,
                                          help_text="Only these questions (regenerate / selected). Empty = the whole paper.")
     only_missing = serializers.BooleanField(default=False, help_text="Retry: only questions that still have no usable answer")
+    mode = serializers.ChoiceField(choices=["fast", "research", "multi"], required=False, help_text="Decision mode; empty = the administrator's default")
     only_uncertain = serializers.BooleanField(default=False, help_text="Regenerate only unverified / needs-manual / conflicting / unreadable answers")
 
 

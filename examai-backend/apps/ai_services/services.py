@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.utils import timezone
 from django.db import IntegrityError, transaction
 
@@ -10,7 +11,7 @@ from .models import AIJob
 from .tasks import generate_answers_task
 
 
-def start_answer_job(paper, user, *, force=False, question_ids=None, only_missing=False, only_uncertain=False) -> AIJob:
+def start_answer_job(paper, user, *, force=False, question_ids=None, only_missing=False, only_uncertain=False, mode="") -> AIJob:
     from apps.question_papers.models import UploadedPaper
     from apps.core.permissions import has_perm, REVIEW_PAPERS, VERIFY_ANSWERS
     if not (paper.uploaded_by_id == user.pk or has_perm(user, REVIEW_PAPERS) or has_perm(user, VERIFY_ANSWERS)):
@@ -32,7 +33,7 @@ def start_answer_job(paper, user, *, force=False, question_ids=None, only_missin
             ids = [str(i) for i in (question_ids or [])]
             if ids and paper.questions.filter(pk__in=ids).count() != len(set(ids)):
                 raise DomainError("Some selected questions do not belong to this paper.", "bad_question_selection")
-            job = AIJob.objects.create(paper=paper, requested_by=user, force=force or bool(ids), question_ids=ids, only_missing=only_missing, only_uncertain=only_uncertain)
+            job = AIJob.objects.create(paper=paper, requested_by=user, force=force or bool(ids), question_ids=ids, only_missing=only_missing, only_uncertain=only_uncertain, mode=mode if mode in ("fast", "research", "multi") else "")
     except IntegrityError:
         raise Conflict("Answer generation is already running for this paper.", "ai_job_active")
     def fail_job():
@@ -85,11 +86,62 @@ def ai_status() -> dict:
     try:
         p = providers.get_provider()
         info = search_info(p)
+        from . import decision
         return {"configured": True, "provider": p.name, "model": providers.model_label(p),
-                "internet_research": bool(info["sources"]), "search": info}
+                "internet_research": bool(info["sources"]), "search": info,
+                "providers": decision.enabled_names(), "multi_ready": len(decision.enabled_names()) >= 2,
+                "default_mode": decision.AIEngineConfig.get().default_mode}
     except providers.AIConfigurationError:
         return {"configured": False, "provider": None, "model": None, "internet_research": False,
                 "search": {"strategy": "none", "sources": []}}
+
+
+_COST_NOTE = {"gemini": "Free tier: no charge while you stay inside Google's free limits.",
+              "openai": "Paid per use. A ChatGPT subscription does NOT include API use; only add billing if you decide to.",
+              "anthropic": "Paid per use. A Claude subscription does NOT include API use; only add billing if you decide to."}
+
+
+def engine_overview() -> dict:
+    """Everything the admin 'AI Decision Engine' section shows. Never contains an API key."""
+    from datetime import timedelta
+    from django.db.models import Count, Q, Sum
+    from django.utils import timezone
+    from apps.questions.models import CorrectAnswer
+    from . import decision
+    from .models import AIEngineConfig, AIProcessingLog
+    cfg = AIEngineConfig.get()
+    have, on = providers.configured_names(), decision.enabled_names(cfg)
+    since = timezone.now() - timedelta(days=30)
+    rows = []
+    for n in providers.PROVIDERS:
+        agg = AIProcessingLog.objects.filter(provider=n, created_at__gte=since).aggregate(
+            calls=Count("id"), failed=Count("id", filter=~Q(status="success")), chars=Sum("prompt_chars") + Sum("response_chars"))
+        chars = agg["chars"] or 0
+        price = (cfg.price_per_million_tokens or {}).get(n)
+        try:
+            label = providers.model_label(providers.build_provider(n)) if n in have else None
+        except providers.AIError:
+            label = None
+        rows.append({"name": n, "label": providers.LABELS[n], "configured": n in have, "enabled": n in on, "model": label,
+                     "is_primary": bool(on) and on[0] == n, "is_backup": cfg.backup_provider == n,
+                     "requests_today": decision.used_today(n), "daily_limit": (cfg.daily_request_limits or {}).get(n),
+                     "requests_30d": agg["calls"] or 0, "failed_30d": agg["failed"] or 0, "estimated_tokens_30d": chars // 4,
+                     "estimated_cost_usd_30d": round(chars // 4 / 1e6 * float(price), 4) if price else None,
+                     "cost_note": _COST_NOTE[n]})
+    st = CorrectAnswer.objects.aggregate(
+        answered=Count("id", filter=Q(correct_option__isnull=False)), total=Count("id"),
+        verified=Count("id", filter=Q(verification_status="source_supported")), agreement=Count("id", filter=Q(verification_status="ai_agreement")),
+        disagreement=Count("id", filter=Q(verification_status="ai_disagreement")), conflicting=Count("id", filter=Q(verification_status="conflicting_sources")),
+        uncertain=Count("id", filter=Q(verification_status__in=["ai_suggested", "needs_manual_verification", "unreadable_question"])))
+    return {"providers": rows, "multi_ready": len(on) >= 2,
+            "config": {"primary_provider": cfg.primary_provider, "backup_provider": cfg.backup_provider, "enabled_providers": cfg.enabled_providers,
+                       "default_mode": cfg.default_mode, "max_research_attempts": cfg.max_research_attempts,
+                       "daily_request_limits": cfg.daily_request_limits, "price_per_million_tokens": cfg.price_per_million_tokens},
+            "stats": {"questions_with_ai_data": st["total"], "answered": st["answered"], "verified_with_sources": st["verified"], "ai_agreement": st["agreement"],
+                      "provider_disagreements": st["disagreement"], "conflicting_sources": st["conflicting"], "uncertain": st["uncertain"],
+                      "failed_requests_30d": sum(r["failed_30d"] for r in rows)},
+            "search": search_info(providers.get_provider()) if have else {"strategy": "none", "sources": []},
+            "youtube": {"configured": bool(settings.YOUTUBE_API_KEY)}}
 
 
 def paper_answer_summary(paper) -> dict:
@@ -98,7 +150,7 @@ def paper_answer_summary(paper) -> dict:
     S = CorrectAnswer.Status
     qs = paper.questions.filter(is_duplicate=False).select_related("answer")
     out = {"total": 0, "with_answer": 0, "ai_suggested": 0, "source_supported": 0, "verified_or_corrected": 0, "needs_manual": 0, "no_answer": 0,
-           "conflicting": 0, "unreadable": 0}
+           "conflicting": 0, "unreadable": 0, "ai_agreement": 0, "ai_disagreement": 0}
     for q in qs:
         out["total"] += 1
         a = getattr(q, "answer", None)
@@ -106,12 +158,16 @@ def paper_answer_summary(paper) -> dict:
             out["no_answer"] += 1
         elif a.verification_status == S.UNREADABLE:
             out["unreadable"] += 1
+        elif a.verification_status == S.AI_DISAGREEMENT:
+            out["ai_disagreement"] += 1
         elif not a.correct_option:
             out["needs_manual"] += 1
         else:
             out["with_answer"] += 1
             if a.verification_status == S.AI_SUGGESTED:
                 out["ai_suggested"] += 1
+            elif a.verification_status == S.AI_AGREEMENT:
+                out["ai_agreement"] += 1
             elif a.verification_status == S.SOURCE_SUPPORTED:
                 out["source_supported"] += 1
             elif a.verification_status == S.CONFLICTING:

@@ -22,7 +22,7 @@ from apps.questions.models import AnswerHistory, CorrectAnswer, Question
 from apps.questions.services import add_reference, apply_answer, domain_of
 from apps.subjects.models import Subject, Topic
 
-from . import providers, search
+from . import decision, providers, search
 from .client import call_json
 from .models import AIJob
 
@@ -41,7 +41,7 @@ educational resources). When you used a source, list its full URL in "source_url
 - Keep explanations short and factual. Provide explanation_en and, when the question has Hindi text, explanation_hi.
 - "subject"/"topic": a short name or null. "difficulty": easy|medium|hard|null.
 Return ONLY a JSON object: {"answers":[{"id":<int>,"answer":"A"|null,"confidence":0.0,"needs_manual":false,\
-"explanation_en":"","explanation_hi":"","short_explanation":"","source_urls":[],"subject":null,"topic":null,"difficulty":null}]}"""
+"explanation_en":"","explanation_hi":"","short_explanation":"","other_options":{"B":"why B is wrong"},"source_urls":[],"subject":null,"topic":null,"difficulty":null}]}"""
 
 
 # ------------------------------------------------------------------ prompt + validation
@@ -118,6 +118,8 @@ def validate_answers(data, batch) -> dict:
             "short": str(item.get("short_explanation") or "")[:500],
             "urls": [u for u in (item.get("source_urls") or []) if isinstance(u, str)][:5],
             "quote": str(item.get("evidence_quote") or "")[:400],
+            "other": {str(k).strip().upper(): str(v)[:300] for k, v in (item.get("other_options") or {}).items()
+                      if isinstance(item.get("other_options"), dict) and str(k).strip().upper() in labels[i]} if isinstance(item.get("other_options"), dict) else {},
             "subject": item.get("subject") if isinstance(item.get("subject"), str) else None,
             "topic": item.get("topic") if isinstance(item.get("topic"), str) else None,
             "difficulty": diff,
@@ -173,18 +175,20 @@ def _map_taxonomy(q, a, paper):
 
 
 @transaction.atomic
-def store_answer(q, a, provider_name, model, sources, paper=None, support=None, conflict=None) -> str:
+def store_answer(q, a, provider_name, model, sources, paper=None, support=None, conflict=None, decision=None, agreement=None) -> str:
     """Returns the outcome bucket: source_supported | ai_suggested | needs_manual."""
     _map_taxonomy(q, a, paper)
     generated_by = f"{provider_name}:{model}"
+    decision = {**(decision or {"mode": "single"}), "other_options": a.get("other") or {}}
     if a["answer"] is None:
-        apply_answer(q, option=None, status=Status.NEEDS_MANUAL, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
-                     generated_by=generated_by, confidence=a["confidence"], reason="AI could not answer with certainty",
+        disagree = agreement == "disagree"
+        apply_answer(q, option=None, status=Status.AI_DISAGREEMENT if disagree else Status.NEEDS_MANUAL, decision=decision, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
+                     generated_by=generated_by, confidence=a["confidence"], reason="AI providers disagree" if disagree else "AI could not answer with certainty",
                      explanation=_explanation(q, a), short_explanation=a["short"])
         return "needs_manual"
     refs = support if support is not None else grounded_references(a["urls"], sources)
     q.references.filter(added_by__isnull=True).delete()        # a regenerated answer replaces the previous AI references
-    status = Status.SOURCE_SUPPORTED if refs else Status.AI_SUGGESTED
+    status = Status.SOURCE_SUPPORTED if refs else (Status.AI_AGREEMENT if agreement == "agree" else Status.AI_SUGGESTED)
     if conflict:                                                # sources disagree with the AI: show both, decide nothing
         labels = ", ".join(sorted(conflict))
         refs = [r for l in sorted(conflict) for r in conflict[l]][:2] + list(refs)[:1]
@@ -193,13 +197,13 @@ def store_answer(q, a, provider_name, model, sources, paper=None, support=None, 
              "explanation_en": f"Sources found online point to option {labels}, but the AI chose {a['answer']}.\n\n" + a["explanation_en"]}
     for r in refs:
         add_reference(q, title=r["title"], url=r["url"], supporting_text=r.get("sentence", ""))        # classification/official flag computed from the domain
-    apply_answer(q, option=a["answer"], status=status, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
+    apply_answer(q, option=a["answer"], status=status, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED, decision=decision,
                  generated_by=generated_by, confidence=a["confidence"], reason="AI generated",
                  explanation=_explanation(q, a), short_explanation=a["short"])
-    return {Status.SOURCE_SUPPORTED: "source_supported", Status.CONFLICTING: "needs_manual"}.get(status, "ai_suggested")
+    return {Status.SOURCE_SUPPORTED: "source_supported", Status.CONFLICTING: "needs_manual", Status.AI_DISAGREEMENT: "needs_manual"}.get(status, "ai_suggested")
 
 
-UNCERTAIN = (Status.AI_SUGGESTED, Status.NEEDS_MANUAL, Status.CONFLICTING, Status.UNREADABLE)
+UNCERTAIN = (Status.AI_SUGGESTED, Status.AI_AGREEMENT, Status.AI_DISAGREEMENT, Status.NEEDS_MANUAL, Status.CONFLICTING, Status.UNREADABLE)
 
 
 def is_unreadable(q) -> bool:
@@ -233,10 +237,15 @@ def run_job(job_id) -> AIJob:
     paper = job.paper
     job.status, job.started_at = AIJob.Status.RUNNING, timezone.now()
     job.save(update_fields=["status", "started_at", "updated_at"])
+    mode = decision.resolve_mode(job.mode)
     try:
-        provider = providers.get_provider()
+        provider, others = decision.pick_providers(mode)
     except providers.AIConfigurationError as e:
         return _finish(job, AIJob.Status.FAILED, str(e))
+    all_others = list(others)
+    dstats = job.decision_stats = {"mode": mode, "providers": {provider.name: {"role": "primary"}},
+                                   "agreed": 0, "disagreed": 0, "settled_by_sources": 0, "unsettled": 0}
+    job.mode = mode
     job.provider, job.model = provider.name, providers.model_label(provider)
     qs = list(paper.questions.filter(is_duplicate=False).prefetch_related("options").select_related("answer", "examination")
               .order_by("question_number"))
@@ -260,10 +269,10 @@ def run_job(job_id) -> AIJob:
         else:
             todo.append(q)
     job.total, job.skipped = len(todo), skipped
-    job.save(update_fields=["total", "skipped", "needs_manual", "provider", "model", "updated_at"])
+    job.save(update_fields=["total", "skipped", "needs_manual", "provider", "model", "mode", "decision_stats", "updated_at"])
     size = max(1, settings.AI_ANSWER_BATCH_SIZE)
     last_error = ""
-    strategy = search_strategy(provider)
+    strategy = "none" if mode == "fast" else search_strategy(provider)
     retriever = search.Retriever(job) if strategy == "retrieval" else None
     system_prompt = SYSTEM_PROMPT + (EVIDENCE_RULES if retriever else "")
     grounded = False                      # Google Search grounding too, but only where THIS key/model really supports it
@@ -274,7 +283,7 @@ def run_job(job_id) -> AIJob:
             grounded = False
         retriever.grounding = grounded
     SAVE = ["processed", "source_supported", "ai_suggested", "needs_manual", "skipped", "failed_batches", "total", "model",
-            "search_stats", "updated_at"]                                   # never "status": a cancel must not be overwritten
+            "search_stats", "decision_stats", "updated_at"]                                   # never "status": a cancel must not be overwritten
     for start in range(0, len(todo), size):
         if AIJob.objects.filter(pk=job.pk).values_list("status", flat=True).first() == AIJob.Status.CANCELLED:
             return AIJob.objects.get(pk=job.pk)                              # the student pressed Cancel
@@ -300,14 +309,20 @@ def run_job(job_id) -> AIJob:
             last_error = str(e)
             job.save(update_fields=["failed_batches", "updated_at"])
             continue
+        other_votes = {}
+        if others:
+            other_votes = decision.ask_others(others, batch, system_prompt, lambda todo: build_prompt(todo, evidence), validate_answers,
+                                              job=job, paper=paper, user=job.requested_by, stats=dstats, evidence_on=bool(retriever), force=job.force)
+        ctx = {"job": job, "paper": paper, "user": job.requested_by, "attempts": decision.AIEngineConfig.get().max_research_attempts,
+               "validate": validate_answers, "payload": question_payload_with_evidence}
         for i, q in batch:
             a = cleaned.get(i) or {"answer": None, "confidence": None, "explanation_en": "", "explanation_hi": "",
                                    "short": "", "urls": [], "subject": None, "topic": None, "difficulty": None}
-            support, conflict = None, None
+            support, conflict, agreement, record = None, None, None, {"mode": mode}
+            docs = list(evidence.get(i) or []) if (retriever is not None and evidence) else []
             if retriever is not None:
                 support = []
                 if a["answer"]:
-                    docs = list(evidence.get(i) or [])
                     support = search.find_support(q, a["answer"], docs, a.get("quote", ""))
                     if not support:                       # second, answer-specific search (free Wikipedia only)
                         opt = next((o for o in q.options.all() if o.label == a["answer"]), None)
@@ -321,7 +336,20 @@ def run_job(job_id) -> AIJob:
                         support += [r for r in grounded_references(a["urls"], result.sources) if r["url"] not in have][:2]
                     retriever.supported += bool(support) and not conflict
                     retriever.conflicts += bool(conflict)
-            bucket = store_answer(q, a, provider.name, result.model or providers.model_label(provider), result.sources, paper, support=support, conflict=conflict)
+            model_name = result.model or providers.model_label(provider)
+            who = provider.name
+            votes = {provider.name: {**a, "model": model_name}}
+            votes.update({n: d[i] for n, d in other_votes.items() if i in d})
+            if len(votes) > 1:
+                a, support, conflict, agreement, record = decision.resolve(q, i, votes, provider.name, docs, retriever, [provider] + all_others, ctx)
+                who, model_name = "multi", "+".join(votes)
+                if agreement == "agree":
+                    dstats["agreed"] += 1
+                elif agreement == "disagree":
+                    dstats["disagreed"] += 1
+                    dstats["settled_by_sources" if a["answer"] else "unsettled"] += 1
+            record["mode"] = mode
+            bucket = store_answer(q, a, who, model_name, result.sources, paper, support=support, conflict=conflict, decision=record, agreement=agreement)
             setattr(job, bucket, getattr(job, bucket) + 1)
             job.processed += 1
         if retriever:

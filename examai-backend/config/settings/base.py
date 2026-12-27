@@ -221,6 +221,16 @@ AI_MODEL = (env("AI_MODEL", "") or "").strip().strip("'\"").removeprefix("models
 AI_API_KEY = "".join((env("AI_API_KEY", "") or "").split()).strip("'\"")   # pasted keys often carry spaces/newlines/quotes
 AI_BASE_URL = env("AI_BASE_URL", "")                         # openai-compatible endpoints
 AI_WEB_SEARCH = env_bool("AI_WEB_SEARCH", True)             # grounding/search gives real source URLs
+# One key per provider so several can answer the same question (multi-AI mode). All optional; AI_API_KEY above keeps working
+# as the key of AI_PROVIDER. Keys live only in the server environment (Render), never in the database or the browser.
+def _key(name):
+    return "".join((env(name, "") or "").split()).strip("'\"")
+
+
+GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY = _key("GEMINI_API_KEY"), _key("OPENAI_API_KEY"), _key("ANTHROPIC_API_KEY")
+GEMINI_MODEL, OPENAI_MODEL, ANTHROPIC_MODEL = [(env(n, "") or "").strip().removeprefix("models/") for n in ("GEMINI_MODEL", "OPENAI_MODEL", "ANTHROPIC_MODEL")]
+OPENAI_BASE_URL = env("OPENAI_BASE_URL", "")
+YOUTUBE_API_KEY = _key("YOUTUBE_API_KEY")
 AI_TIMEOUT_SECONDS = env_int("AI_TIMEOUT_SECONDS", 90)
 AI_DAILY_LIMITS = {                                        # per user, per feature-group, per 24h
     "student": env_int("AI_DAILY_LIMIT_STUDENT", 40),

@@ -97,6 +97,8 @@ class CorrectAnswer(TimeStampedModel):
         CORRECTED = "corrected", "Corrected"
         CONFLICTING = "conflicting_sources", "Conflicting sources"      # sources point to a different option than the AI chose
         UNREADABLE = "unreadable_question", "Unreadable question"        # question/options could not be read, so nothing was guessed
+        AI_AGREEMENT = "ai_agreement", "AI agreement"                    # several AIs chose the same option, no source page confirms it (NOT verified)
+        AI_DISAGREEMENT = "ai_disagreement", "AI disagreement"           # the AIs chose different options and the research could not settle it
 
     class Source(models.TextChoices):
         AI = "ai", "AI generated"
@@ -113,6 +115,7 @@ class CorrectAnswer(TimeStampedModel):
     ai_confidence_score = models.FloatField(null=True, blank=True)
     verification_status = models.CharField(max_length=26, choices=Status.choices, default=Status.NEEDS_MANUAL, db_index=True)
     generated_by = models.CharField(max_length=100, blank=True)
+    decision = models.JSONField(default=dict, blank=True)    # decision-engine record: mode, per-provider votes, research notes, other options
     verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="verified_answers")
     verified_at = models.DateTimeField(null=True, blank=True)
