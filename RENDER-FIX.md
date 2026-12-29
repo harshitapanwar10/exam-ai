@@ -284,3 +284,13 @@ Students never pay in EXAMAI: there are no plans, credits, ads or payment code. 
 - **Reset the password of an EXISTING admin:** add `BOOTSTRAP_ADMIN_USERNAME` (that admin), `BOOTSTRAP_ADMIN_PASSWORD` (new, 12+ chars) and `BOOTSTRAP_ADMIN_RESET_PASSWORD=yes` → Manual Deploy → then delete all three variables. Students and unknown names are refused; nothing is deleted.
 - **Redeploy both services:** `exam-ai-ocr` (backend, new migration `core 0002`, additive) and `exam-ai-1` (static site). Manual Deploy → Deploy latest commit.
 - `FREE_ONLY_MODE` is unchanged (ON).
+
+## M. "Not Found" on /login, /admin/login, /status (website service `exam-ai-1`)
+
+**Cause:** the website is a single page app. Only `/` is a real file; `/login`, `/admin/login`, `/status`... exist inside the JavaScript. The live Static Site was created by hand, so the rewrite rule from `render.yaml` was never applied to it, and Render answers "Not Found" for every address except `/`.
+
+**Fix 1 (in the code, automatic):** `npm run build` now also writes `dist/404.html` (a copy of `index.html`). Render shows `404.html` for unknown addresses, so every page opens directly and after refresh. Test locally without any rewrite rule: all 6 public routes open and survive a reload.
+
+**Fix 2 (the proper one, 1 minute, recommended):** Render → `exam-ai-1` → Redirects/Rewrites → Add rule: Source `/*`, Destination `/index.html`, Action **Rewrite** → Save. Needs no redeploy.
+
+Also check `exam-ai-1` → Environment: `VITE_API_URL` = `https://exam-ai-ocr.onrender.com` (no `/` at the end).
