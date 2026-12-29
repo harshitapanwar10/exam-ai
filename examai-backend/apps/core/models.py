@@ -33,3 +33,17 @@ class AdminActivityLog(models.Model):
 
     def __str__(self):
         return f"{self.action} by {self.actor_id}"
+
+
+class SiteSettings(models.Model):
+    """Website-wide switches an administrator can change (one row). Never holds secrets."""
+
+    registration_open = models.BooleanField(default=True)
+    announcement = models.CharField(max_length=300, blank=True)       # shown as a banner to signed-in students
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def get(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj

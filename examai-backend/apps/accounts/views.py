@@ -83,7 +83,14 @@ class LoginView(_Public):
     def post(self, request):
         s = self.get_serializer(data=request.data)
         s.is_valid(raise_exception=True)
-        user, tokens = services.login(request=request, **s.validated_data)
+        data = dict(s.validated_data)
+        admin_only = data.pop("admin_only", False)
+        user, tokens = services.login(request=request, **data)
+        from .models import User
+        if admin_only and user.role not in (User.Role.MODERATOR, User.Role.ADMINISTRATOR, User.Role.SUPERUSER):
+            services.logout(tokens["refresh"])                     # nothing is handed out: a student cannot use the admin login
+            from apps.core.exceptions import Forbidden
+            raise Forbidden("This is the administrator login. Student accounts sign in on the normal login page.", code="not_an_administrator")
         return Response({**tokens, "user": UserSerializer(user).data})
 
 

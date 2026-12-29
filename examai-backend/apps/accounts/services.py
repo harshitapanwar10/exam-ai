@@ -40,6 +40,7 @@ def register_user(*, verification_token, username, full_name, password, email=No
 
     from apps.core.exceptions import Conflict
 
+    _registration_open()
     try:
         with transaction.atomic():
             phone = otp.consume_verification(verification_token, otp.P.REGISTER)
@@ -54,8 +55,16 @@ def register_user(*, verification_token, username, full_name, password, email=No
     return user
 
 
+def _registration_open():
+    from apps.core.exceptions import Forbidden
+    from apps.core.models import SiteSettings
+    if not SiteSettings.get().registration_open:
+        raise Forbidden("New registrations are paused right now. Please try again later.", code="registration_closed")
+
+
 def start_registration(phone, ip=None) -> int:
     from apps.core.exceptions import Conflict
+    _registration_open()
     if User.objects.filter(phone=phone).exists():
         raise Conflict("This mobile number is already registered. Please log in instead.", code="phone_already_registered")
     return otp.send_otp(phone, otp.P.REGISTER, ip=ip)

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Brand } from '../components/Layout'
 import { Alert, Btn, Field, Tabs } from '../components/ui'
 import { api, ApiError } from '../lib/api'
@@ -27,6 +27,28 @@ export function Login() {
     </form></Shell>
 }
 
+/** Separate administrator sign-in. Student accounts are refused by the server (no tokens issued). */
+export function AdminLogin() {
+  const { login, user, isStaff, logout } = useAuth(); const nav = useNavigate()
+  const [identifier, setI] = useState(''); const [password, setP] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr('')
+    try { await login(identifier.trim(), password, true); nav('/admin', { replace: true }) } catch (x) { setErr(errMsg(x)) } finally { setBusy(false) }
+  }
+  if (user && isStaff) return <Navigate to="/admin" replace />
+  if (user) return <Shell title="Administrator sign-in" sub="">
+    <Alert kind="warn">You are signed in as a student (<b>{user.username}</b>). Students cannot open the Admin Panel.</Alert>
+    <div className="row" style={{ marginTop: '.8rem' }}><Btn onClick={() => logout()}>Log out and sign in as administrator</Btn><Link className="btn ghost" to="/app">Back to student app</Link></div></Shell>
+  return <Shell title="Administrator sign-in" sub="For EXAMAI staff only. Students: use the normal login page.">
+    <form className="stack-sm" onSubmit={submit}>
+      <Field label="Admin username" value={identifier} onChange={e => setI(e.target.value)} autoComplete="username" autoCapitalize="none" required autoFocus />
+      <Field label="Password" type="password" value={password} onChange={e => setP(e.target.value)} autoComplete="current-password" required />
+      {err && <Alert kind="err">{err}</Alert>}
+      <Btn variant="primary" className="block" busy={busy} type="submit">Open Admin Panel</Btn>
+      <div className="small"><Link to="/login">Student login</Link></div>
+    </form></Shell>
+}
+
 type Sent = { resend_after_seconds: number; expires_in_seconds: number; delivery: 'sms' | 'demo' | 'development'; dev_code?: string; demo_code?: string | null }
 
 /** Shared "enter mobile -> receive code" UI note: honest about development mode. */
@@ -51,7 +73,8 @@ export function Register() {
   const [f, setF] = useState({ full_name: '', username: '', email: '', password: '', confirm_password: '' })
   const [err, setErr] = useState(''); const [fe, setFe] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(false)
   const wait = useCountdown(sent?.resend_after_seconds ?? 0)
-  const [demo, setDemo] = useState(false)
+  const [demo, setDemo] = useState(false); const [closed, setClosed] = useState(false)
+  useEffect(() => { api<any>('/site/', { auth: false }).then(d => setClosed(d?.registration_open === false)).catch(() => {}) }, [])
   useEffect(() => { api<any>('/health/', { auth: false }).then(h => setDemo(h?.optional_services?.sms_otp === 'demo_mode_no_sms')).catch(() => {}) }, [])
 
   const send = async (e?: FormEvent) => {
@@ -76,6 +99,7 @@ export function Register() {
   }
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value })
   return <Shell title="Create your account" sub={step === 1 ? 'First, verify your mobile number.' : step === 2 ? `Enter the code sent to ${phone}` : 'Almost done — choose your username and password.'}>
+    {closed && <Alert kind="warn">New registrations are paused right now. Existing students can still <Link to="/login">log in</Link>.</Alert>}
     <div className="steps"><i className="on" /><i className={step > 1 ? 'on' : ''} /><i className={step > 2 ? 'on' : ''} /></div>
     {step === 1 && <form className="stack-sm" onSubmit={send}>
       {demo && <Alert kind="warn"><b>DEMO MODE.</b> No SMS will be sent; the code appears on the next screen.</Alert>}

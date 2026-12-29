@@ -1,6 +1,8 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from apps.core.views import AdminSiteSettingsView, AdminSystemView
+
 from . import views
 
 public = DefaultRouter()
@@ -21,5 +23,7 @@ admin.register("activity-logs", views.AdminActivityLogViewSet, basename="admin-a
 urlpatterns = public.urls
 admin_urlpatterns = admin.urls + [
     path("stats/", views.AdminStatsView.as_view()),
+    path("site-settings/", AdminSiteSettingsView.as_view()),
+    path("system/", AdminSystemView.as_view()),
     path("leaderboard-exclusions/", views.AdminExclusionView.as_view()),
 ]

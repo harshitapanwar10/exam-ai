@@ -4,7 +4,7 @@ import { useAuth } from './lib/auth'
 import { AdminShell, StudentShell } from './components/Layout'
 import { Loading } from './components/ui'
 import Landing from './pages/Landing'
-import { Login, Register, Forgot } from './pages/Auth'
+import { Login, Register, Forgot, AdminLogin } from './pages/Auth'
 
 const page = (f: () => Promise<any>) => lazy(f)
 const Dashboard = page(() => import('./pages/student/Dashboard'))
@@ -33,12 +33,15 @@ const AResults = page(() => import('./pages/admin/Results'))
 const AActivity = page(() => import('./pages/admin/Activity'))
 const AReports = page(() => import('./pages/admin/Reports'))
 const AAIEngine = page(() => import('./pages/admin/AIEngine'))
+const ASystem = page(() => import('./pages/admin/System'))
+const ASettings = page(() => import('./pages/admin/SiteSettings'))
+const StatusPage = page(() => import('./pages/Status'))
 const AStaff = page(() => import('./pages/admin/Staff'))
 
 function RequireAuth({ staff, children }: { staff?: boolean; children: JSX.Element }) {
   const { user, loading, isStaff } = useAuth(); const loc = useLocation()
   if (loading) return <Loading text="Restoring your session…" />
-  if (!user) return <Navigate to="/login" state={{ from: loc.pathname + loc.search }} replace />
+  if (!user) return <Navigate to={staff ? '/admin/login' : '/login'} state={{ from: loc.pathname + loc.search }} replace />
   if (staff && !isStaff) return <Navigate to="/app" replace />   // students never see admin screens (the API also refuses them)
   return children
 }
@@ -54,6 +57,8 @@ export default function App() {
     <Route path="/login" element={<Guest><Login /></Guest>} />
     <Route path="/register" element={<Guest><Register /></Guest>} />
     <Route path="/forgot-password" element={<Guest><Forgot /></Guest>} />
+    <Route path="/status" element={<StatusPage />} />
+    <Route path="/admin/login" element={<AdminLogin />} />
     <Route path="/app/exam/:attemptId" element={<RequireAuth><Exam /></RequireAuth>} />
     <Route path="/app" element={<RequireAuth><StudentShell /></RequireAuth>}>
       <Route index element={<Dashboard />} />
@@ -82,6 +87,8 @@ export default function App() {
       <Route path="results" element={<AResults />} />
       <Route path="activity" element={<AActivity />} />
       <Route path="reports" element={<AReports />} />
+      <Route path="system" element={<ASystem />} />
+      <Route path="settings" element={<ASettings />} />
       <Route path="staff" element={<AStaff />} />
       <Route path="ai" element={<AAIEngine />} />
     </Route>

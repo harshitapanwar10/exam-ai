@@ -22,7 +22,7 @@ pytestmark = pytest.mark.django_db
 BASE = Path(__file__).resolve().parents[3]
 PW = "Str0ng-Pass-123"
 # The ONLY endpoints reachable without a token: liveness probe and the POST-only sign-up / sign-in / reset flow.
-PUBLIC = {"/api/v1/health/", "/api/v1/auth/email/resend/", "/api/v1/auth/email/verify/", "/api/v1/auth/login/", "/api/v1/auth/password/forgot/",
+PUBLIC = {"/api/v1/health/", "/api/v1/site/", "/api/v1/auth/email/resend/", "/api/v1/auth/email/verify/", "/api/v1/auth/login/", "/api/v1/auth/password/forgot/",
           "/api/v1/auth/password/reset/", "/api/v1/auth/register/", "/api/v1/auth/register/otp/send/", "/api/v1/auth/register/otp/verify/",
           "/api/v1/auth/token/refresh/"}
 

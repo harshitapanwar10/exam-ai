@@ -81,3 +81,100 @@ class RootView(APIView):
     @extend_schema(exclude=True)
     def get(self, request):
         return Response({"service": "EXAMAI API", "status": "running", "health": "/api/v1/health/", "docs": "/api/docs/"})
+
+
+# ---------------------------------------------------------------- website settings + system health (admin panel)
+from rest_framework import serializers as _s  # noqa: E402
+
+from .models import SiteSettings  # noqa: E402
+from .permissions import IsFullAdmin  # noqa: E402
+
+
+class SiteInfoView(APIView):
+    """Public, non-secret facts the website needs before login (banner text, whether sign-up is open)."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request):
+        s = SiteSettings.get()
+        return Response({"registration_open": s.registration_open, "announcement": s.announcement, "free_for_students": True})
+
+
+class SiteSettingsSerializer(_s.Serializer):
+    registration_open = _s.BooleanField(required=False)
+    announcement = _s.CharField(required=False, allow_blank=True, max_length=300)
+
+
+class AdminSiteSettingsView(APIView):
+    permission_classes = [IsFullAdmin]
+    throttle_classes = []
+
+    @extend_schema(responses=OpenApiTypes.OBJECT, tags=["admin"])
+    def get(self, request):
+        s = SiteSettings.get()
+        return Response({"registration_open": s.registration_open, "announcement": s.announcement, "updated_at": s.updated_at})
+
+    @extend_schema(request=SiteSettingsSerializer, responses=OpenApiTypes.OBJECT, tags=["admin"])
+    def patch(self, request):
+        from .services import log_admin_action
+        ser = SiteSettingsSerializer(data=request.data, partial=True)
+        ser.is_valid(raise_exception=True)
+        s = SiteSettings.get()
+        for k, v in ser.validated_data.items():
+            setattr(s, k, v.strip() if isinstance(v, str) else v)
+        s.updated_by = request.user
+        s.save()
+        log_admin_action(request.user, "site_settings_changed", "site_settings", "1", dict(ser.validated_data), request)
+        return Response({"registration_open": s.registration_open, "announcement": s.announcement, "updated_at": s.updated_at})
+
+
+class AdminSystemView(APIView):
+    """One screen for 'is the site healthy?': database, migrations, storage, cache, versions, free-only mode, user counts. No secrets."""
+    permission_classes = [IsFullAdmin]
+    throttle_classes = []
+
+    @extend_schema(responses=OpenApiTypes.OBJECT, tags=["admin"])
+    def get(self, request):
+        import os
+        import sys
+        import time
+
+        import django
+        from django.contrib.auth import get_user_model
+        from django.db.migrations.executor import MigrationExecutor
+
+        from apps.ai_services import providers
+        from apps.question_papers.models import UploadedPaper
+        from apps.test_attempts.models import TestAttempt
+        from apps.test_series.models import TestSeries
+        t0 = time.monotonic()
+        db = {"ok": True, "error": ""}
+        try:
+            with connection.cursor() as c:
+                c.execute("SELECT 1")
+        except Exception as e:                       # the point of this page is to explain, not to crash
+            db = {"ok": False, "error": classify_db_error(e)}
+        db["latency_ms"] = int((time.monotonic() - t0) * 1000)
+        pending = None
+        try:
+            ex = MigrationExecutor(connection)
+            pending = len(ex.migration_plan(ex.loader.graph.leaf_nodes()))
+        except Exception:
+            pass
+        U = get_user_model()
+        from django.db.models import Count
+        roles = {r["role"]: r["n"] for r in U.objects.values("role").annotate(n=Count("id"))}
+        return Response({
+            "database": db, "pending_migrations": pending,
+            "version": {"commit": os.environ.get("RENDER_GIT_COMMIT", "")[:7],
+                        "python": sys.version.split()[0], "django": django.get_version()},
+            "debug": bool(settings.DEBUG), "free_only_mode": providers.free_only(), "free_only_locked_by_server": bool(settings.FREE_ONLY_MODE),
+            "otp_provider": settings.OTP_PROVIDER, "storage_backend": settings.STORAGE_BACKEND,
+            "background_jobs": "separate worker" if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", True) is False else "inside the web service",
+            "frontend_url": settings.FRONTEND_URL, "cors_origins": list(getattr(settings, "CORS_ALLOWED_ORIGINS", [])),
+            "optional_services": {"ocr": _ocr_status(), "ai_key": bool(settings.AI_API_KEY or settings.GEMINI_API_KEY),
+                                  "tavily": bool(settings.TAVILY_API_KEY)},
+            "counts": {"users_by_role": roles, "papers": UploadedPaper.objects.count(), "tests": TestSeries.objects.count(), "attempts": TestAttempt.objects.count()},
+        })

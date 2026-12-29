@@ -274,3 +274,13 @@ Students never pay in EXAMAI: there are no plans, credits, ads or payment code. 
 - **Admin → AI Decision Engine:** cache reuse, stored answers, failed jobs, OCR usage, storage vs the 1 GB Supabase limit, paused providers with an "Ask it again now" button (free providers only), Tavily credits used.
 - **Hosting limits:** see `FREE-HOSTING-AUDIT.md`.
 - **Migration:** `questions 0005` (adds two status choices; no data changes).
+
+## L. Admin Panel (separate login) and how to set the admin password
+
+- **Admin login page:** `https://exam-ai-1-3sg5.onrender.com/admin/login` (students are refused there; students use `/login`).
+- **Status page (anyone):** `https://exam-ai-1-3sg5.onrender.com/status` — says in plain English if the server is asleep, or the database is down.
+- **Admin username:** whatever you choose below, or your existing admin. Nothing is created automatically with a known password.
+- **First admin (only if no administrator exists yet):** on Render service `exam-ai-ocr` → Environment add `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD` (you choose it, at least 12 characters; never share it in chat or GitHub) → Manual Deploy. Then **delete `BOOTSTRAP_ADMIN_PASSWORD`**.
+- **Reset the password of an EXISTING admin:** add `BOOTSTRAP_ADMIN_USERNAME` (that admin), `BOOTSTRAP_ADMIN_PASSWORD` (new, 12+ chars) and `BOOTSTRAP_ADMIN_RESET_PASSWORD=yes` → Manual Deploy → then delete all three variables. Students and unknown names are refused; nothing is deleted.
+- **Redeploy both services:** `exam-ai-ocr` (backend, new migration `core 0002`, additive) and `exam-ai-1` (static site). Manual Deploy → Deploy latest commit.
+- `FREE_ONLY_MODE` is unchanged (ON).

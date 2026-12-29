@@ -17,7 +17,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 // ---------- primitives
 export const Spinner = () => <span className="spinner" aria-label="Loading" />
-export const Loading = ({ text = 'Loading…' }: { text?: string }) => <div className="empty"><Spinner /><div className="small" style={{ marginTop: '.6rem' }}>{text}</div></div>
+export function Loading({ text = 'Loading…' }: { text?: string }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 6000); return () => clearTimeout(t) }, [])
+  return <div className="empty"><Spinner /><div className="small" style={{ marginTop: '.6rem' }}>{text}</div>
+    {slow && <div className="small muted" style={{ marginTop: '.6rem', maxWidth: 340 }}>Still working… the free server sleeps when nobody uses it and can take about a minute to wake up. <a href="/status">Check status</a></div>}</div>
+}
 export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return <div className="empty">{icon ?? <Inbox size={40} />}<h3>{title}</h3><div className="small">{children}</div></div>
 }

@@ -76,6 +76,8 @@ class RegisterSerializer(serializers.Serializer):
 class LoginSerializer(serializers.Serializer):
     identifier = serializers.CharField(help_text="Username (or email / registered mobile number)")
     password = serializers.CharField(write_only=True)
+    admin_only = serializers.BooleanField(required=False, default=False, write_only=True,
+                                          help_text="Used by the separate Admin Panel login: non-staff accounts are refused and get no tokens.")
 
 
 class RefreshInputSerializer(serializers.Serializer):
