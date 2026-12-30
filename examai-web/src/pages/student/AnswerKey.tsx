@@ -42,10 +42,10 @@ export default function AnswerKeyPage() {
       <Btn busy={busy === 'all'} disabled={off} onClick={() => confirm('Generate again for the whole paper? Answers you corrected by hand are kept.') && run('all', { force: true }, 'Regenerating the whole answer key…')}>Generate for entire paper</Btn>
     </div>
     <Async state={qs} empty={d => d.results.length === 0}>{d => <><div className="stack">{d.results.map(q => {
-      const a = q.answer, lab = a ? LABEL[a.verification_status] : null, conf = confidence(a?.ai_confidence_score), refs = q.references ?? []
+      const a = q.answer, lab = a ? LABEL[a.verification_status] : null, conf = a?.correct_option ? confidence(a?.ai_confidence_score) : null, refs = q.references ?? []
       return <div key={q.id} className="q-card card">
         <div className="row spread"><label className="row" style={{ gap: '.5rem' }}><input type="checkbox" checked={sel.includes(q.id)} onChange={() => toggle(q.id)} aria-label={`Select question ${q.question_number}`} /><b>Q{q.question_number ?? '–'}</b></label>
-          <div className="pill-row">{a?.correct_option ? <Badge kind="ok">Answer: {a.correct_option}</Badge> : <Badge kind="gray">Pending generation</Badge>}
+          <div className="pill-row">{a?.correct_option ? <Badge kind="ok">Answer: {a.correct_option}</Badge> : a ? <Badge kind="warn">No answer chosen</Badge> : <Badge kind="gray">Not generated yet</Badge>}
             {lab && <Badge kind={lab[1]}>{lab[0]}</Badge>}{conf && <Badge kind={conf[1]}>{conf[0]}</Badge>}
             <button className="btn ghost sm" aria-label="Correct answer" onClick={() => setEdit(q)}><Pencil size={15} /></button></div></div>
         <div className="qtext" style={{ fontSize: '1rem', margin: '.4rem 0' }}>{pick(q)}</div>

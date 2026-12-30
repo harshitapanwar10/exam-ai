@@ -61,10 +61,10 @@ def test_invalid_option_and_garbage_values_are_neutralised(auth, student, paper,
     assert a[3].correct_option is None
 
 
-def test_missing_questions_in_response_need_manual(auth, student, paper, fake_ai, django_capture_on_commit_callbacks):
-    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A")]), []))
+def test_missing_questions_in_response_are_retried_then_shown_as_generation_failed(auth, student, paper, fake_ai, django_capture_on_commit_callbacks):
+    fake_ai(lambda pr, s: AIResult(answers_json([item(1, "A")] if '"id": 2' in pr else []), []))      # the one-question retries get nothing
     run(auth(student), paper, capture=django_capture_on_commit_callbacks)
-    assert paper.questions.get(question_number=2).answer.verification_status == "needs_manual_verification"
+    assert paper.questions.get(question_number=2).answer.verification_status == "generation_failed"      # retried alone first; never a silent blank
 
 
 def test_protected_answers_not_overwritten_unless_forced(auth, student, paper, fake_ai, django_capture_on_commit_callbacks):

@@ -53,6 +53,7 @@ class AIResult:
     sources: list = field(default_factory=list)       # [{"title","url"}]
     model: str = ""
     latency_ms: int = 0
+    finish: str = ""                                    # why the model stopped (Gemini finishReason), for clear error messages
 
 
 def extract_json(text: str):
@@ -70,7 +71,7 @@ def extract_json(text: str):
             return json.loads(cleaned[start:end + 1])
         except ValueError:
             pass
-    raise AIInvalidResponse("The AI response was not valid JSON.")
+    raise AIInvalidResponse("The AI response was not valid JSON" + (" (the reply looks cut off in the middle)." if text.count("{") > text.count("}") else "."))
 
 
 class BaseProvider:
@@ -299,7 +300,12 @@ class GeminiProvider(BaseProvider):
         chunks = ((cands[0].get("groundingMetadata") or {}).get("groundingChunks")) or []
         sources = [{"title": (c.get("web") or {}).get("title", ""), "url": (c.get("web") or {}).get("uri", "")}
                    for c in chunks if (c.get("web") or {}).get("uri")]
-        return AIResult(text, sources, model, int((time.monotonic() - t0) * 1000))
+        finish = str(cands[0].get("finishReason") or "")
+        if not text.strip():
+            why = {"SAFETY": "Google blocked the reply for safety reasons", "MAX_TOKENS": "the reply was cut off before any answer",
+                   "RECITATION": "Google blocked the reply (recitation)", "PROHIBITED_CONTENT": "Google blocked the content"}.get(finish, f"finish reason: {finish or 'none'}")
+            raise AIInvalidResponse(f"Gemini sent an empty reply ({why}).")
+        return AIResult(text, sources, model, int((time.monotonic() - t0) * 1000), finish)
 
     def check(self):
         """Real connection test: (1) ask Google for the key's model list, (2) send one small real generateContent request."""

@@ -23,6 +23,7 @@ QSTART = re.compile(r"^\s*(?:(?:Question|Q|प्रश्न|प्र)\s*\.?\s
 BRACKETED = re.compile(r"[\(\[]\s*([A-Ea-e1-5कखगघङ])\s*[\)\]]")
 LINESTART = re.compile(r"(?m)^[ \t]*(?:([A-Ea-e])[\.\):]|([1-5])\)|([कखगघङ])[\.\)])[ \t]+")
 
+INLINE_MARK = re.compile(r"(?<=\s)(?:([A-E])[\.\)]|([1-5])\)|([कखगघङ])[\.\)])(?=\s+\S)")   # "A. x B. y" / "1) x 2) y" on ONE line
 SCHEMES = {"upper": "ABCDE", "lower": "abcde", "numeric": "12345", "hindi": "कखगघङ"}
 LABELS = "ABCDE"
 SPLIT_SEPARATORS = re.compile(r"\s+[/|]\s+|\s+[–—]\s+")
@@ -133,6 +134,8 @@ def _candidates(blob: str):
     for m in LINESTART.finditer(blob):
         tok = m.group(1) or m.group(2) or m.group(3)
         found.append((m.start(), m.end(), tok, False))
+    for m in INLINE_MARK.finditer(blob):
+        found.append((m.start(), m.end(), m.group(1) or m.group(2) or m.group(3), False))
     found.sort()
     out = []
     for start, end, tok, bracketed in found:
@@ -195,6 +198,28 @@ def _drop_statement_numbers(sets):
     return keep
 
 
+def split_script_runs(text: str, min_tokens: int = 1):
+    """'जैसलमेर Jaisalmer' / 'Capital of Rajasthan? राजस्थान की राजधानी' -> (en, hi).
+    Only when the words form exactly ONE Hindi block and ONE English block (numbers/punctuation stay with the word before them).
+    Anything more tangled returns None, so nothing is guessed and no character is ever dropped."""
+    toks = _collapse(text).split(" ")
+    kind = []
+    for t in toks:
+        kind.append("hi" if DEVANAGARI.search(t) else "en" if re.search(r"[A-Za-z]", t) else None)
+    marks = [(i, k) for i, k in enumerate(kind) if k]
+    if len({k for _, k in marks}) != 2:
+        return None
+    changes = [i for n, (i, k) in enumerate(marks[1:], 1) if k != marks[n - 1][1]]
+    if len(changes) != 1:
+        return None
+    cut = changes[0]
+    first, second = toks[:cut], toks[cut:]
+    if min(sum(1 for k in kind[:cut] if k), sum(1 for k in kind[cut:] if k)) < min_tokens:
+        return None
+    a_txt, b_txt = " ".join(first), " ".join(second)
+    return (a_txt, b_txt) if kind[marks[0][0]] == "en" else (b_txt, a_txt)
+
+
 def _split_bilingual(text: str):
     """Option text holding both scripts (e.g. 'जयपुर / Jaipur') -> (en, hi) without rewriting either part."""
     text = _collapse(text)
@@ -204,6 +229,9 @@ def _split_bilingual(text: str):
     if len(parts) == 2 and is_hindi(parts[0]) != is_hindi(parts[1]):
         hi, en = (parts[0], parts[1]) if is_hindi(parts[0]) else (parts[1], parts[0])
         return en, hi
+    runs = split_script_runs(text)
+    if runs:
+        return runs
     return ("", text) if is_hindi(text) else (text, "")
 
 
@@ -237,8 +265,13 @@ def _finalise(number, lines, page, conf):
     stem_lines = [l.strip() for l in stem.split("\n") if l.strip()]
     for st in sets:
         stem_lines += st.get("extra_stem", [])
-    hi_lines = [l for l in stem_lines if is_hindi(l)]
-    en_lines = [l for l in stem_lines if not is_hindi(l)]
+    hi_lines, en_lines = [], []
+    for l in stem_lines:
+        two = split_script_runs(l, min_tokens=3) if DEVANAGARI.search(l) and re.search(r"[A-Za-z]{3}", l) else None
+        if two:                                  # one line holding the English question AND the Hindi question
+            en_lines.append(two[0]); hi_lines.append(two[1])
+        else:
+            (hi_lines if is_hindi(l) else en_lines).append(l)
     q = ParsedQuestion(number=number, raw_text=blob.strip(), text_hi=" ".join(hi_lines), text_en=" ".join(en_lines),
                        page=page, confidence=conf)
     flags = q.flags
@@ -338,7 +371,8 @@ def parse_pages(pages) -> ParseResult:
             if m and 1 <= n <= 300:
                 if last_number is None and n <= 200:
                     accept, gap = True, False
-                elif last_number is not None and n == 1 and cur is not None and not _candidates("\n".join(cur["lines"])):
+                elif (last_number is not None and n == 1 and cur is not None and not _candidates("\n".join(cur["lines"]))
+                      and not re.match(r"^\s*1\s*\)", line) and not re.search(r"\s2\s*\)", line)):   # "1) .. 2) .." = numeric options, not a restart
                     # numbered instructions before the paper: restart at 1 and drop the preamble
                     questions.clear(); cur = None; last_number = None
                     warnings.append("Numbered instructions before question 1 were ignored.")

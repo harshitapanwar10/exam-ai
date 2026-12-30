@@ -90,8 +90,14 @@ def question_keywords(question):
 
 def _option_forms(question):
     forms = {}
+    from apps.questions.parsing import split_script_runs
     for o in question.options.all():
-        forms[o.label] = [n for n in (norm(o.text_en), norm(o.text_hi)) if len(n) >= 2]
+        texts = [o.text_en, o.text_hi]
+        for t in list(texts):
+            two = split_script_runs(t or "") if t else None       # OCR left both languages in one cell: each block is a form too
+            if two:
+                texts += list(two)
+        forms[o.label] = list(dict.fromkeys(n for n in (norm(t) for t in texts) if len(n) >= 2))
     return forms
 
 

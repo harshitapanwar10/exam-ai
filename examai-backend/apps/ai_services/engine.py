@@ -103,6 +103,7 @@ def validate_answers(data, batch) -> dict:
             continue
         ans = item.get("answer")
         ans = ans.strip().upper() if isinstance(ans, str) else None
+        invalid_letter = ans is not None and ans not in labels[i]
         if ans not in labels[i]:
             ans = None
         try:
@@ -116,7 +117,9 @@ def validate_answers(data, batch) -> dict:
             "confidence": conf,
             "explanation_en": str(item.get("explanation_en") or "")[:4000],
             "explanation_hi": str(item.get("explanation_hi") or "")[:4000],
-            "short": str(item.get("short_explanation") or "")[:500],
+            "short": (str(item.get("short_explanation") or "")
+                      or (f"The AI picked option {item.get('answer')}, which does not exist for this question, so no answer was trusted." if invalid_letter
+                          else "The AI was not sure enough to pick an option, so nothing was guessed." if (ans is None) else ""))[:500],
             "urls": [u for u in (item.get("source_urls") or []) if isinstance(u, str)][:5],
             "quote": str(item.get("evidence_quote") or "")[:400],
             "calc": str(item.get("calculation") or "")[:200],
@@ -326,6 +329,19 @@ def run_job(job_id) -> AIJob:
             mark_failed([q for _, q in batch], str(e))
             job.save(update_fields=["failed_batches", "updated_at"])
             continue
+        missing = [(i, q) for i, q in batch if i not in cleaned]
+        if missing and len(batch) > 1:                    # the AI skipped some questions: ask for each of them on its own, once
+            for i, q in missing:
+                try:
+                    d1, _ = call_json(feature="paper_answers", system=system_prompt, prompt=build_prompt([(1, q)], {1: (evidence or {}).get(i)} if evidence is not None else None),
+                                      user=job.requested_by, search=False, paper=paper, job=job, provider=provider)
+                    got = validate_answers(d1, [(1, q)])
+                    if 1 in got:
+                        cleaned[i] = got[1]
+                except (providers.AIRateLimitError, providers.AIKeyError, providers.AIModelError, providers.AIConfigurationError):
+                    break
+                except (providers.AIProviderError, providers.AIInvalidResponse):
+                    pass
         other_votes = {}
         if others:
             other_votes = decision.ask_others(others, batch, system_prompt, lambda todo: build_prompt(todo, evidence), validate_answers,
@@ -333,8 +349,12 @@ def run_job(job_id) -> AIJob:
         ctx = {"job": job, "paper": paper, "user": job.requested_by, "attempts": decision.AIEngineConfig.get().max_research_attempts,
                "validate": validate_answers, "payload": question_payload_with_evidence}
         for i, q in batch:
-            a = cleaned.get(i) or {"answer": None, "confidence": None, "explanation_en": "", "explanation_hi": "",
-                                   "short": "", "urls": [], "subject": None, "topic": None, "difficulty": None}
+            if i not in cleaned:                          # never leave a silent blank: say what happened, keep it retryable
+                last_error = "The AI did not return an answer for some questions."
+                mark_failed([q], "the AI reply did not include this question")
+                job.failed_batches += 1
+                continue
+            a = cleaned[i]
             support, conflict, agreement, record = None, None, None, {"mode": mode}
             docs = list(evidence.get(i) or []) if (retriever is not None and evidence) else []
             if retriever is not None:
