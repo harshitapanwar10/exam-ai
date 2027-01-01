@@ -250,11 +250,11 @@ def test_starter_books_are_seeded_once_and_are_not_used_until_a_pdf_is_indexed(a
     from django.core.management import call_command
     call_command("seed_reference_books"); call_command("seed_reference_books")
     books = ReferenceSource.objects.order_by("title")
-    assert [b.title for b in books] == ["Nath Rajasthan History New", "Rajasthan Geography – Nath Publication"]
-    assert {b.subject for b in books} == {"Rajasthan Geography", "Rajasthan History"} and all(b.status == "awaiting_file" for b in books)
+    assert [b.title for b in books] == ["Nath Raj History New", "Rajasthan Geography – Nath Publication"]
+    assert {b.subject for b in books} == {"Rajasthan Geography", "Rajasthan History"} and all(b.status == "awaiting_file" and not b.is_active for b in books)
     q = make_paper(student, [MCQS[0][:2]]).questions.get()
     assert library_docs(q) == []                                                              # saving a link is NOT indexing
-    hist = books.get(title="Nath Rajasthan History New")
+    hist = books.get(title="Nath Raj History New")
     r = auth(admin_user).post(f"/api/v1/admin/references/{hist.pk}/file/", {"file": SimpleUploadedFile("h.pdf", make_pdf(BOOK_PAGES), "application/pdf")}, format="multipart")
     assert r.status_code == 200 and r.json()["status"] == "ready" and r.json()["pages_done"] == 4 and r.json()["page_count"] == 4
     assert ReferenceSource.objects.get(pk=hist.pk).is_active and library_docs(q)              # only now is it searched
@@ -271,3 +271,19 @@ def test_book_with_mostly_unreadable_pages_is_not_marked_ready(admin_user, stude
     src = indexing.index_source(src.pk)
     assert src.status == "partial" and src.pages_done == 1 and src.page_count == 10 and "NOT used" in src.error
     assert library_docs(make_paper(student, [MCQS[0][:2]]).questions.get()) == []
+
+
+def test_legacy_title_is_renamed_and_existing_books_are_not_overwritten():
+    from django.core.management import call_command
+    ReferenceSource.objects.create(title="Nath Rajasthan History New", kind="admin_book", status="ready", is_active=True, chunk_count=5)
+    call_command("seed_reference_books")
+    hist = ReferenceSource.objects.get(title="Nath Raj History New")
+    assert hist.status == "ready" and hist.is_active and hist.chunk_count == 5                   # kept exactly as it was
+    assert not ReferenceSource.objects.filter(title="Nath Rajasthan History New").exists() and ReferenceSource.objects.count() == 2
+
+
+def test_a_switched_off_book_stays_off_after_re_indexing(admin_user):
+    src = add_source(admin_user, "Book", BOOK_PAGES)
+    assert src.is_active                                                                          # activated by its first full indexing
+    ReferenceSource.objects.filter(pk=src.pk).update(is_active=False)
+    assert not indexing.index_source(src.pk).is_active

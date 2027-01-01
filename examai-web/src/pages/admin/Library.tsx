@@ -27,7 +27,7 @@ export default function Library() {
   }
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast(ok, 'ok'); st.reload() } catch (x) { toast(errMsg(x), 'err') } }
   const test = async () => { try { setHits((await api<{ results: Hit[] }>('/admin/references/search/', { query: { q } })).results) } catch (x) { toast(errMsg(x), 'err'); setHits(null) } }
-  const badge = (s: Src) => s.status === 'ready' ? <Badge kind="ok">Active · fully indexed</Badge> : s.status === 'failed' ? <Badge kind="bad">Failed</Badge> : s.status === 'awaiting_file' ? <Badge kind="warn">Waiting for PDF</Badge> : s.status === 'partial' ? <Badge kind="bad">Incomplete · not used</Badge> : <Badge kind="warn">{s.status === 'indexing' ? 'Indexing…' : 'Waiting'}</Badge>
+  const badge = (s: Src) => s.status === 'ready' ? (s.is_active ? <Badge kind="ok">Active · fully indexed</Badge> : <Badge kind="gray">Indexed · switched off</Badge>) : s.status === 'failed' ? <Badge kind="bad">Failed</Badge> : s.status === 'awaiting_file' ? <Badge kind="warn">Waiting for PDF</Badge> : s.status === 'partial' ? <Badge kind="bad">Incomplete · not used</Badge> : <Badge kind="warn">{s.status === 'indexing' ? 'Indexing…' : 'Waiting'}</Badge>
   return <div className="stack"><PageHeader title="Reference library" sub="Books, previous-year papers, official answer keys and trusted pages. EXAMAI searches these BEFORE asking the AI, and shows the book name, chapter and page." actions={<Btn onClick={st.reload}>Refresh</Btn>} />
     <form className="card stack-sm" onSubmit={add}>
       <h3>Add a reference</h3>
@@ -46,7 +46,7 @@ export default function Library() {
     <input ref={pick} type="file" accept="application/pdf,.pdf" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f && target) sendFile(f) }} />
     <Async state={st} empty={d => d.results.length === 0}>{d => <div className="stack-sm">{d.results.map(s => <div key={s.id} className="card">
       <div className="row spread"><div><b>{s.title}</b><div className="tiny muted">{s.kind_label}{s.subject && ` · ${s.subject}`}{s.exam && ` · ${s.exam}`}</div></div>
-        <div className="pill-row">{badge(s)}<Badge kind="gray">Priority {s.priority}</Badge>{!s.is_active && <Badge kind="warn">Switched off</Badge>}</div></div>
+        <div className="pill-row">{badge(s)}<Badge kind="gray">Priority {s.priority}</Badge>{!s.is_active && s.status !== 'ready' && <Badge kind="gray">Not active</Badge>}</div></div>
       <div className="small" style={{ marginTop: '.3rem' }}>{s.status === 'ready' || s.status === 'partial' ? `${s.pages_done} of ${s.page_count} pages read · ${s.chunk_count} searchable passages${s.question_count ? ` · ${s.question_count} questions with answers` : ''}` : s.status === 'indexing' ? `Reading pages… ${s.pages_done}${s.page_count ? ` of ${s.page_count}` : ''}` : ''}
         {s.url && <> · <a href={s.url} target="_blank" rel="noopener noreferrer">link</a></>}{s.indexed_at && <span className="muted"> · indexed {fmtDate(s.indexed_at)}</span>}</div>
       {s.error && <Alert kind="err">{s.error}</Alert>}{s.warnings.map(w => <Alert key={w} kind="warn">{w}</Alert>)}

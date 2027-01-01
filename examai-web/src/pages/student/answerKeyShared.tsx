@@ -61,6 +61,7 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
   return <div className="card stack-sm">
     <div className="row spread"><b><Sparkles size={16} style={{ verticalAlign: '-3px' }} /> Answer key</b>
       <span className="small muted">{s.with_answer} of {s.total} questions have an answer</span></div>
+    {!st.ai.configured && st.ai.library_ready && <Alert kind="info">The AI is not set up on this server, so only questions that appear in your reference library (with a printed answer) can be answered automatically. Others stay unanswered; you can type those by hand.</Alert>}
     {!st.ai.configured && !st.ai.library_ready && <Alert kind="warn">AI answer generation is not set up on this server yet (the owner must add <code>AI_API_KEY</code> in Render). You can still type answers by hand and create tests.</Alert>}
     {active && job && <><Bar value={job.progress_percent} /><div className="row spread"><div className="small muted">AI is researching and answering: {job.processed} of {job.total} questions done. This page updates by itself.</div>
       <Btn className="sm" variant="danger" onClick={async () => { try { await api(`/ai/jobs/${job.id}/cancel/`, { method: 'POST' }); toast('Generation cancelled. Finished answers were kept.', 'ok'); await reload() } catch (e) { toast(errMsg(e), 'err') } }}>Cancel</Btn></div></>}

@@ -97,6 +97,7 @@ def index_source(source_id) -> ReferenceSource:
     src.status, src.error, src.warnings, src.pages_done = ReferenceSource.Status.INDEXING, "", [], 0
     src.save(update_fields=["status", "error", "warnings", "pages_done", "updated_at"])
     warnings: list = []
+    first_time = src.indexed_at is None
     try:
         data, ctype = load_source_bytes(src)
         pages, pdf_pages.total = [], 1
@@ -125,6 +126,8 @@ def index_source(source_id) -> ReferenceSource:
         src.indexed_at = timezone.now()
         if readable >= 0.9 * total:                                 # ACTIVE only when (almost) the whole document was really read
             src.status = ReferenceSource.Status.READY
+            if first_time:
+                src.is_active = True                              # a book becomes ACTIVE only after its content was really indexed
         else:
             src.status = ReferenceSource.Status.PARTIAL
             src.error = (f"Only {readable} of {total} pages could be read, so this book is NOT used for answers yet. "
