@@ -138,6 +138,9 @@ class AnswerReference(TimeStampedModel):
         RAJASTHAN_EDU = "rajasthan_edu", "Rajasthan govt educational resource"
         ACADEMIC = "academic", "Academic reference"
         UPLOADER = "uploader_provided", "Provided by uploader"
+        OFFICIAL_KEY = "official_key", "Official answer key (library)"
+        LIBRARY_PYQ = "library_pyq", "Previous-year paper (library)"
+        LIBRARY_BOOK = "library_book", "Reference book (library)"
         OTHER = "other", "Other web source"
 
     question = models.ForeignKey(Question, on_delete=models.CASCADE, related_name="references")
@@ -147,6 +150,10 @@ class AnswerReference(TimeStampedModel):
     source_type = models.CharField(max_length=20, choices=SourceType.choices, default=SourceType.OTHER)
     supporting_text = models.TextField(blank=True)       # the sentence of the page that mentions the answer (shown to the student)
     is_official = models.BooleanField(default=False)
+    document_title = models.CharField(max_length=300, blank=True)    # reference library: the book/document name (from the admin's upload)
+    chapter = models.CharField(max_length=200, blank=True)
+    page_number = models.PositiveIntegerField(null=True, blank=True)
+    priority = models.PositiveSmallIntegerField(null=True, blank=True)   # 1 official key ... 5 trusted web (library sources only)
     verification_date = models.DateTimeField(null=True, blank=True)
     added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 

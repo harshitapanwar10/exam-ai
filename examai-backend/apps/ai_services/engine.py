@@ -60,7 +60,11 @@ evidence "url" in "source_urls".
 - NEVER write a quote that is not literally in the evidence and NEVER cite a url that is not in the evidence. If the evidence does \
 not support your answer, leave "evidence_quote" empty and "source_urls" empty; the answer is then shown as an unverified AI suggestion.
 - Missing or irrelevant evidence is NOT a reason for needs_manual: ignore it and answer from your own knowledge if you are sure.
+- Evidence whose "id" starts with L comes from the administrator's reference library (books, official keys, previous-year papers). \
+It has the HIGHEST priority: prefer it over web evidence and over your own memory, and quote it.
 - If the evidence contradicts what you know, or facts may have changed (current affairs), set needs_manual to true.
+- If a question has "reference_answer", that option is printed as the answer in a reference document. Explain simply why it is correct \
+(in English and Hindi) and do not contradict it.
 Add "evidence_quote":"" to every answer object."""
 
 
@@ -68,6 +72,8 @@ def question_payload_with_evidence(i, q, evidence):
     d = question_payload(i, q)
     if evidence:
         d["evidence"] = [{"id": e["id"], "title": e["title"], "url": e["url"], "text": e["text"]} for e in evidence]
+        if getattr(q, "library_hint", None):
+            d["reference_answer"] = q.library_hint
     return d
 
 
@@ -180,7 +186,7 @@ def _map_taxonomy(q, a, paper):
 
 
 @transaction.atomic
-def store_answer(q, a, provider_name, model, sources, paper=None, support=None, conflict=None, decision=None, agreement=None, calculated=False) -> str:
+def store_answer(q, a, provider_name, model, sources, paper=None, support=None, conflict=None, decision=None, agreement=None, calculated=False, answer_source=None) -> str:
     """Returns the outcome bucket: source_supported | ai_suggested | needs_manual."""
     _map_taxonomy(q, a, paper)
     generated_by = f"{provider_name}:{model}"
@@ -203,8 +209,10 @@ def store_answer(q, a, provider_name, model, sources, paper=None, support=None, 
         a = {**a, "short": f"Sources found online point to option {labels}, but the AI chose {a['answer']}. Please check manually.",
              "explanation_en": f"Sources found online point to option {labels}, but the AI chose {a['answer']}.\n\n" + a["explanation_en"]}
     for r in refs:
-        add_reference(q, title=r["title"], url=r["url"], supporting_text=r.get("sentence", ""))        # classification/official flag computed from the domain
-    apply_answer(q, option=a["answer"], status=status, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED, decision=decision,
+        meta = r.get("meta") or {}
+        add_reference(q, title=r["title"], url="" if (r["url"] or "").startswith("library://") else r["url"], supporting_text=r.get("sentence", ""),
+                      meta=meta or None, source_type=meta.get("source_type"))        # web: classification/official flag computed from the domain
+    apply_answer(q, option=a["answer"], status=status, source=answer_source or Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED, decision=decision,
                  generated_by=generated_by, confidence=a["confidence"], reason="AI generated",
                  explanation=_explanation(q, a), short_explanation=a["short"])
     return {Status.SOURCE_SUPPORTED: "source_supported", Status.CALCULATED: "source_supported", Status.CONFLICTING: "needs_manual", Status.AI_DISAGREEMENT: "needs_manual"}.get(status, "ai_suggested")
@@ -245,6 +253,59 @@ def mark_failed(questions, reason):
                      reason=("Generation failed: " + reason)[:300], short_explanation="The AI request for this question failed. Press 'Retry missing / failed'.")
 
 
+# ------------------------------------------------------------------ reference library (printed answers of known questions)
+def library_note(lm):
+    s = lm["top"]
+    where = f"\"{s.title}\"" + (f", page {lm['page']}" if lm["page"] else "")
+    return (f"The reference library prints option {lm['answer']} as the answer: {where}.",
+            f"संदर्भ पुस्तकालय में उत्तर विकल्प {lm['answer']} छपा है: {where}।")
+
+
+def apply_library_answers(todo, job, paper) -> dict:
+    """Questions that already appear WITH a printed answer in a library paper / official key are answered from it first.
+    -> {"matches": {question_pk: info}, "conflicts": {question_pk}}. Never raises."""
+    out = {"matches": {}, "conflicts": set()}
+    try:
+        from apps.references import lookup
+        if not lookup.library_has_content():
+            return out
+    except Exception:                                              # noqa: BLE001
+        log.exception("reference library unavailable")
+        return out
+    for q in todo:
+        try:
+            m = lookup.library_answers(q)
+            if not m:
+                continue
+            top = m["matches"][0]
+            refs = lookup.support_refs(m["matches"])
+            if m["answer"] is None:                                  # the most trusted sources disagree with each other: show all, decide nothing
+                labels = ", ".join(sorted({x["answer"] for x in m["matches"]}))
+                note = f"Reference documents disagree (options {labels}). All of them are listed; please check the originals."
+                for r in refs:
+                    add_reference(q, title=r["title"], supporting_text=r["sentence"], meta=r["meta"], source_type=r["meta"]["source_type"])
+                apply_answer(q, option=None, status=Status.CONFLICTING, source=Source.AI, change_type=AnswerHistory.ChangeType.AI_GENERATED,
+                             generated_by="library", reason="Reference documents disagree", explanation=note, short_explanation=note)
+                job.needs_manual += 1; job.processed += 1
+                out["conflicts"].add(q.pk)
+                continue
+            src = top["source"]
+            info = {"answer": m["answer"], "top": src, "page": top["page"], "refs": refs,
+                    "answer_source": Source.OFFICIAL_KEY if src.kind == "official_answer_key" else Source.AI,
+                    "record": {"source": src.title, "kind": src.kind, "page": top["page"], "priority": src.priority, "sources_agreeing": len(m["matches"])}}
+            note_en, note_hi = library_note(info)
+            q.library_hint = m["answer"]
+            store_answer(q, {"answer": m["answer"], "confidence": None, "explanation_en": note_en, "explanation_hi": note_hi, "short": note_en, "urls": [],
+                             "quote": "", "calc": "", "other": {}, "subject": None, "topic": None, "difficulty": None},
+                         "library", src.title[:60], [], paper, support=refs, decision={"mode": "library", "library": info["record"]},
+                         answer_source=info["answer_source"])
+            job.source_supported += 1; job.processed += 1
+            out["matches"][q.pk] = info
+        except Exception:                                          # noqa: BLE001 - one bad row must not stop the job
+            log.exception("library answer failed for question %s", q.pk)
+    return out
+
+
 # ------------------------------------------------------------------ the job
 def run_job(job_id) -> AIJob:
     from django.conf import settings
@@ -255,15 +316,16 @@ def run_job(job_id) -> AIJob:
     job.status, job.started_at = AIJob.Status.RUNNING, timezone.now()
     job.save(update_fields=["status", "started_at", "updated_at"])
     mode = decision.resolve_mode(job.mode)
+    no_ai = ""
     try:
         provider, others = decision.pick_providers(mode)
     except providers.AIConfigurationError as e:
-        return _finish(job, AIJob.Status.FAILED, str(e))
+        provider, others, no_ai = None, [], str(e)          # the reference library can still answer questions without any AI
     all_others = list(others)
-    dstats = job.decision_stats = {"mode": mode, "providers": {provider.name: {"role": "primary"}},
+    dstats = job.decision_stats = {"mode": mode, "providers": {provider.name: {"role": "primary"}} if provider else {},
                                    "agreed": 0, "disagreed": 0, "settled_by_sources": 0, "unsettled": 0}
     job.mode = mode
-    job.provider, job.model = provider.name, providers.model_label(provider)
+    job.provider, job.model = (provider.name, providers.model_label(provider)) if provider else ("", "")
     qs = list(paper.questions.filter(is_duplicate=False).prefetch_related("options").select_related("answer", "examination")
               .order_by("question_number"))
     todo, skipped = [], 0
@@ -287,13 +349,21 @@ def run_job(job_id) -> AIJob:
             todo.append(q)
     job.total, job.skipped = len(todo), skipped
     job.save(update_fields=["total", "skipped", "needs_manual", "provider", "model", "mode", "decision_stats", "updated_at"])
+    lib = apply_library_answers(todo, job, paper)                  # 1) reference library first: printed answers of known questions
+    todo = [q for q in todo if q.pk not in lib["conflicts"]]
+    job.save(update_fields=["processed", "source_supported", "needs_manual", "updated_at"])
+    if provider is None:                                            # no AI configured: whatever the library could answer is the result
+        if job.processed:
+            return _finish(job, AIJob.Status.COMPLETED, "The AI is not set up, so only questions found in your reference library were answered. " + no_ai)
+        return _finish(job, AIJob.Status.FAILED, no_ai)
     size = max(1, settings.AI_ANSWER_BATCH_SIZE)
     last_error = ""
     strategy = "none" if mode == "fast" else search_strategy(provider)
-    retriever = search.Retriever(job) if strategy == "retrieval" else None
+    from apps.references.lookup import library_has_content
+    retriever = (search.Retriever(job) if strategy == "retrieval" else search.Retriever(job, web=False) if library_has_content() else None)
     system_prompt = SYSTEM_PROMPT + (EVIDENCE_RULES if retriever else "")
     grounded = False                      # Google Search grounding too, but only where THIS key/model really supports it
-    if retriever and settings.AI_GOOGLE_GROUNDING and hasattr(provider, "grounding_available"):
+    if retriever and retriever.web and settings.AI_GOOGLE_GROUNDING and hasattr(provider, "grounding_available"):
         try:
             grounded = bool(provider.grounding_available())
         except providers.AIError:
@@ -326,7 +396,7 @@ def run_job(job_id) -> AIJob:
         except (providers.AIProviderError, providers.AIInvalidResponse) as e:
             job.failed_batches += 1
             last_error = str(e)
-            mark_failed([q for _, q in batch], str(e))
+            mark_failed([q for _, q in batch if q.pk not in lib["matches"]], str(e))
             job.save(update_fields=["failed_batches", "updated_at"])
             continue
         missing = [(i, q) for i, q in batch if i not in cleaned]
@@ -349,6 +419,8 @@ def run_job(job_id) -> AIJob:
         ctx = {"job": job, "paper": paper, "user": job.requested_by, "attempts": decision.AIEngineConfig.get().max_research_attempts,
                "validate": validate_answers, "payload": question_payload_with_evidence}
         for i, q in batch:
+            if i not in cleaned and q.pk in lib["matches"]:
+                continue                                  # already answered from the reference library (only the AI explanation is missing)
             if i not in cleaned:                          # never leave a silent blank: say what happened, keep it retryable
                 last_error = "The AI did not return an answer for some questions."
                 mark_failed([q], "the AI reply did not include this question")
@@ -373,11 +445,28 @@ def run_job(job_id) -> AIJob:
                         support += [r for r in grounded_references(a["urls"], result.sources) if r["url"] not in have][:2]
                     retriever.supported += bool(support) and not conflict
                     retriever.conflicts += bool(conflict)
+            if support and conflict:                              # a higher-priority source beats a lower-priority one; the disagreement stays visible
+                best = lambda refs: min(((r.get("meta") or {}).get("priority") or 6) for r in refs)
+                worst_conflict = best([r for l in conflict for r in conflict[l]])
+                if best(support) < worst_conflict:
+                    a = {**a, "explanation_en": f"Note: a lower-priority source points to option {', '.join(sorted(conflict))}, but a higher-priority source supports "
+                                                f"option {a['answer']}.\n\n" + (a.get("explanation_en") or "")}
+                    conflict = None
+            lm = lib["matches"].get(q.pk)
+            if lm:                                                # the reference library decides the option; the AI only explains it
+                note_en, note_hi = library_note(lm)
+                ai_said = a["answer"]
+                a = {**a, "answer": lm["answer"], "confidence": None, "short": note_en,
+                     "explanation_en": note_en + (f" (The AI first chose option {ai_said}; the reference was used instead.)" if ai_said and ai_said != lm["answer"] else "")
+                                       + "\n\n" + (a.get("explanation_en") or ""),
+                     "explanation_hi": note_hi + "\n\n" + (a.get("explanation_hi") or "")}
+                support, conflict, agreement = lm["refs"], None, None
+                record = {**record, "library": lm["record"]}
             model_name = result.model or providers.model_label(provider)
             who = provider.name
             votes = {provider.name: {**a, "model": model_name}}
             votes.update({n: d[i] for n, d in other_votes.items() if i in d})
-            if len(votes) > 1:
+            if len(votes) > 1 and not lm:
                 a, support, conflict, agreement, record = decision.resolve(q, i, votes, provider.name, docs, retriever, [provider] + all_others, ctx)
                 who, model_name = "multi", "+".join(votes)
                 if agreement == "agree":
@@ -402,15 +491,17 @@ def run_job(job_id) -> AIJob:
                     note = "The AI's own calculation points to a different option than its answer, so no answer was trusted."
                     a = {**a, "answer": None, "short": note, "explanation_en": note + "\n\n" + (a.get("explanation_en") or "")}
                     support = []
-            if not calculated and support:
+            if not calculated and support and not lm:
                 dc = datecheck.assess(q, support, docs)
                 if dc:
                     record["date_check"] = dc
                     if not dc["ok"]:
                         support = []                                             # a time-sensitive fact without a recent dated source is not verified
-            bucket = store_answer(q, a, who, model_name, result.sources, paper, support=support, conflict=conflict, decision=record, agreement=agreement, calculated=calculated)
-            setattr(job, bucket, getattr(job, bucket) + 1)
-            job.processed += 1
+            bucket = store_answer(q, a, who, model_name, result.sources, paper, support=support, conflict=conflict, decision=record, agreement=agreement,
+                                  calculated=calculated and not lm, answer_source=lm["answer_source"] if lm else None)
+            if not lm:                                            # library answers were already counted when they were stored
+                setattr(job, bucket, getattr(job, bucket) + 1)
+                job.processed += 1
         if retriever:
             job.search_stats = retriever.summary()               # live progress of the search diagnostics
         job.save(update_fields=SAVE)

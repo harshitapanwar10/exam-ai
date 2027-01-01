@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "apps.question_papers",
     "apps.questions",
     "apps.ai_services",
+    "apps.references",
     "apps.test_series",
     "apps.test_attempts",
     "apps.results",
@@ -210,6 +211,8 @@ LOCAL_STORAGE_ROOT = BASE_DIR / "var" / "storage"
 # ---------------------------------------------------------------- uploads / document processing
 MAX_UPLOAD_BYTES = env_int("MAX_UPLOAD_BYTES", 25 * 1024 * 1024)
 MAX_FILES_PER_PAPER = env_int("MAX_FILES_PER_PAPER", 40)
+REFERENCE_MAX_BYTES = env_int("REFERENCE_MAX_BYTES", 50 * 1024 * 1024)      # reference-library upload/download limit (Supabase free file limit is 50 MB)
+REFERENCE_OCR_MAX_PAGES = env_int("REFERENCE_OCR_MAX_PAGES", 40)            # scanned pages OCR-ed per document (free server is slow); the rest is reported
 MAX_PDF_PAGES = env_int("MAX_PDF_PAGES", 300)
 OCR_LANGUAGES = env("OCR_LANGUAGES", "hin+eng")
 OCR_DPI = env_int("OCR_DPI", 200)

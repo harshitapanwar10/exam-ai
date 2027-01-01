@@ -22,6 +22,7 @@ api = [
     path("analytics/", include("apps.analytics.urls")),
     path("leaderboards/", include("apps.leaderboards.urls")),
     path("", include("apps.moderation.urls")),
+    path("admin/references/", include("apps.references.urls")),
     path("admin/", include((moderation_urls.admin_urlpatterns, "admin-api"))),
     path("ai/", include("apps.ai_services.urls")),
     path("notifications/", include("apps.notifications.urls")),

@@ -24,8 +24,10 @@ def start_answer_job(paper, user, *, force=False, question_ids=None, only_missin
     try:                                                   # fail fast and clearly when AI is not configured
         providers.get_provider()
     except providers.AIConfigurationError:
-        from apps.core.exceptions import ServiceUnavailable
-        raise ServiceUnavailable("AI features are not configured on this server.", "ai_not_configured")
+        from apps.references.lookup import library_has_content
+        if not library_has_content():                      # with a reference library the job can still answer known questions
+            from apps.core.exceptions import ServiceUnavailable
+            raise ServiceUnavailable("AI features are not configured on this server.", "ai_not_configured")
     quota.check_paper_job_quota(user)
     reap_stale_jobs(paper)
     try:
@@ -81,6 +83,14 @@ def search_info(p=None) -> dict:
     return {"strategy": strategy, "sources": sources}
 
 
+def _library_ready() -> bool:
+    try:
+        from apps.references.lookup import library_has_content
+        return library_has_content()
+    except Exception:                                      # noqa: BLE001
+        return False
+
+
 def ai_status() -> dict:
     """What the website may know about the AI set-up (never the key)."""
     try:
@@ -90,9 +100,9 @@ def ai_status() -> dict:
         return {"configured": True, "provider": p.name, "model": providers.model_label(p),
                 "internet_research": bool(info["sources"]), "search": info,
                 "providers": decision.enabled_names(), "multi_ready": len(decision.enabled_names()) >= 2,
-                "default_mode": decision.AIEngineConfig.get().default_mode}
+                "default_mode": decision.AIEngineConfig.get().default_mode, "library_ready": _library_ready()}
     except providers.AIConfigurationError:
-        return {"configured": False, "provider": None, "model": None, "internet_research": False,
+        return {"configured": False, "library_ready": _library_ready(), "provider": None, "model": None, "internet_research": False,
                 "search": {"strategy": "none", "sources": []}}
 
 

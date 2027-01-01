@@ -29,7 +29,7 @@ class ReferenceSerializer(serializers.ModelSerializer):
     class Meta:
         model = AnswerReference
         fields = ["id", "source_title", "source_url", "source_domain", "source_type", "is_official",
-                  "supporting_text", "verification_date"]
+                  "supporting_text", "verification_date", "document_title", "chapter", "page_number", "priority"]
         read_only_fields = fields
 
 

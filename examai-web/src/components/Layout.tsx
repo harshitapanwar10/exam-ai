@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { BarChart3, Bell, BookMarked, ClipboardList, FileText, FileUp, Gauge, GraduationCap, History, LayoutDashboard, LogOut, Menu, NotebookPen, ShieldCheck, Trophy, UserCog, Users, Activity, FileCheck2, ListChecks, KeyRound, Flag, Home, Server, Settings2 } from 'lucide-react'
+import { BarChart3, Bell, BookMarked, ClipboardList, FileText, FileUp, Gauge, GraduationCap, History, LayoutDashboard, LogOut, Menu, NotebookPen, ShieldCheck, Trophy, UserCog, Users, Activity, FileCheck2, ListChecks, KeyRound, Flag, Home, Server, Settings2, Library } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { api } from '../lib/api'
 import { Modal } from './ui'
@@ -60,6 +60,7 @@ const adminItems: (Item & { full?: boolean })[] = [
   { to: '/admin/activity', label: 'Activity logs', icon: <Activity size={19} /> },
   { to: '/admin/reports', label: 'Reports', icon: <Flag size={19} /> },
   { to: '/admin/ai', label: 'AI Decision Engine', icon: <Gauge size={19} />, full: true },
+  { to: '/admin/library', label: 'Reference library', icon: <Library size={19} />, full: true },
   { to: '/admin/system', label: 'System health', icon: <Server size={19} />, full: true },
   { to: '/admin/settings', label: 'Website settings', icon: <Settings2 size={19} />, full: true },
   { to: '/admin/staff', label: 'Staff & permissions', icon: <KeyRound size={19} />, full: true },

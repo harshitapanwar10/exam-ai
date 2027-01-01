@@ -33,6 +33,7 @@ const AResults = page(() => import('./pages/admin/Results'))
 const AActivity = page(() => import('./pages/admin/Activity'))
 const AReports = page(() => import('./pages/admin/Reports'))
 const AAIEngine = page(() => import('./pages/admin/AIEngine'))
+const ALibrary = page(() => import('./pages/admin/Library'))
 const ASystem = page(() => import('./pages/admin/System'))
 const ASettings = page(() => import('./pages/admin/SiteSettings'))
 const StatusPage = page(() => import('./pages/Status'))
@@ -87,6 +88,7 @@ export default function App() {
       <Route path="results" element={<AResults />} />
       <Route path="activity" element={<AActivity />} />
       <Route path="reports" element={<AReports />} />
+      <Route path="library" element={<ALibrary />} />
       <Route path="system" element={<ASystem />} />
       <Route path="settings" element={<ASettings />} />
       <Route path="staff" element={<AStaff />} />

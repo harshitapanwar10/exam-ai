@@ -130,7 +130,7 @@ def find_support(question, label, docs, quote=""):
             prefixes = {w[:5] for w in _tokens(sent)}
             hits = sum(1 for k in kws if k[:5] in prefixes)
             if hits >= need or (len(qn) >= 15 and qn in norm(d.get("full") or d["text"]) and qn in padded):
-                out.append({"url": d["url"], "title": d["title"], "sentence": sent[:300]})
+                out.append({"url": d["url"], "title": d["title"], "sentence": sent[:300], **({"meta": d["meta"]} if d.get("meta") else {})})
                 break
     return out[:2]
 
@@ -292,7 +292,8 @@ def _cached(kind, query, fn):
 class Retriever:
     """One per answer job. Counts requests, trips a breaker after repeated failures, never raises."""
 
-    def __init__(self, job=None):
+    def __init__(self, job=None, web=True):
+        self.web, self.library_hits = web, 0                      # web=False: only the administrator's reference library is used
         self.job, self.requests, self.failures, self.disabled_reason = job, 0, 0, ""
         self.found, self.asked = 0, 0
         self.supported, self.verify_searches, self.conflicts, self.grounding = 0, 0, 0, False
@@ -302,7 +303,7 @@ class Retriever:
 
     @property
     def enabled(self):
-        return (self.use_tavily or self.use_wiki) and not self.disabled_reason
+        return self.web and (self.use_tavily or self.use_wiki) and not self.disabled_reason
 
     def _stat(self, kind):
         return self.stats.setdefault(kind.split("-")[0].replace("wiki", "wikipedia"),
@@ -333,8 +334,16 @@ class Retriever:
     def evidence_for(self, question):
         """-> up to 5 docs [{id,title,url,text,provider,official}] for one Question. Never raises."""
         self.asked += 1
-        if not self.enabled:
-            return []
+        lib = []
+        try:                                                     # 1) the administrator's reference library (books, papers, official keys)
+            from apps.references.lookup import library_docs
+            lib = library_docs(question)
+        except Exception:                                        # noqa: BLE001 - the library must never break answer generation
+            log.exception("reference library lookup failed")
+        self.library_hits += bool(lib)
+        if not self.enabled or len(lib) >= 2:                    # two good library passages are enough: save the free web quota
+            self.found += bool(lib)
+            return lib
         stem_en, stem_hi = (question.text_en or "").strip(), (question.text_hi or "").strip()
         stem = stem_en or stem_hi
         if not stem:
@@ -368,6 +377,7 @@ class Retriever:
         for n, d in enumerate(out, 1):
             d["id"] = f"E{n}"
             d["text"] = d["text"][:1000]
+        out = lib + out[:max(1, 5 - len(lib))]                   # library evidence always comes first (source priority)
         self.found += bool(out)
         return out
 
@@ -393,7 +403,9 @@ class Retriever:
     def summary(self):
         """Stored on the job so the website can say what happened (no secrets)."""
         sources = [n for n, on in (("wikipedia", self.use_wiki), ("tavily", self.use_tavily)) if on]
-        return {"mode": "retrieval", "sources": sources, "requests": self.requests, "questions": self.asked, "with_evidence": self.found,
+        if self.library_hits or not self.web:
+            sources = ["reference library"] + sources
+        return {"mode": "retrieval" if self.web else "library", "library_hits": self.library_hits, "sources": sources, "requests": self.requests, "questions": self.asked, "with_evidence": self.found,
                 "verify_searches": self.verify_searches, "supported": self.supported, "conflicts": self.conflicts,
                 "google_grounding": self.grounding, "paused": self.disabled_reason, "by_source": self.stats}
 

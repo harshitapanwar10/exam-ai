@@ -9,7 +9,7 @@ import { GenerateBar, aiErrorHelp, getMode, useAnswerStatus } from './answerKeyS
 
 const LABEL: Record<string, [string, 'ok' | 'warn' | 'gray' | 'bad']> = {
   officially_verified: ['Officially verified', 'ok'], source_supported: ['Verified with reliable sources', 'ok'], calculated: ['Verified by calculation', 'ok'],
-  corrected: ['Corrected by you', 'ok'], ai_suggested: ['AI suggestion – not verified', 'warn'], ai_agreement: ['AI agreement – not independently verified', 'warn'],
+  corrected: ['Corrected by you', 'ok'], ai_suggested: ['UNVERIFIED – AI suggestion only', 'warn'], ai_agreement: ['AI agreement – not independently verified', 'warn'],
   ai_disagreement: ['AI disagreement – manual review required', 'bad'], needs_manual_verification: ['Insufficient evidence', 'gray'], disputed: ['Disputed', 'bad'],
   conflicting_sources: ['Conflicting sources', 'bad'], unreadable_question: ['Unreadable question', 'gray'], generation_failed: ['Generation failed', 'bad'] }
 
@@ -18,6 +18,8 @@ function confidence(s: number | null | undefined): [string, 'ok' | 'warn' | 'gra
   const v = s <= 1 ? s * 100 : s
   return v >= 80 ? [`High confidence (${Math.round(v)}%)`, 'ok'] : v >= 55 ? [`Medium confidence (${Math.round(v)}%)`, 'warn'] : [`Low confidence (${Math.round(v)}%)`, 'gray']
 }
+
+const PRIO: Record<number, string> = { 1: 'Priority 1 · Official answer key', 2: 'Priority 2 · Government publication', 3: 'Priority 3 · NCERT', 4: 'Priority 4 · Reference book / previous-year paper', 5: 'Priority 5 · Trusted source' }
 
 export default function AnswerKeyPage() {
   const { id } = useParams(); const toast = useToast()
@@ -30,7 +32,7 @@ export default function AnswerKeyPage() {
     try { await api(`/ai/papers/${id}/generate-answers/`, { body: { ...body, ...(getMode() ? { mode: getMode() } : {}) } }); toast(ok, 'ok'); setSel([]); await ak.reload() }
     catch (e: any) { toast(aiErrorHelp(e?.code, errMsg(e)), 'err') } finally { setBusy('') }
   }
-  const off = !ak.st?.ai.configured || ak.active
+  const off = (!ak.st?.ai.configured && !ak.st?.ai.library_ready) || ak.active
   const toggle = (qid: string) => setSel(s => s.includes(qid) ? s.filter(x => x !== qid) : [...s, qid])
   return <div className="stack">
     <PageHeader title="Answer key" sub={<Async state={paper}>{p => <>{p.title}</>}</Async>} actions={<Link className="btn" to={`/app/papers/${id}`}><ArrowLeft size={16} />Back to paper</Link>} />
@@ -52,8 +54,13 @@ export default function AnswerKeyPage() {
         <div className="stack-sm">{q.options.map(o => <div key={o.label} className="small" style={{ fontWeight: a?.correct_option === o.label ? 700 : 400, color: a?.correct_option === o.label ? 'var(--ok)' : undefined }}>{o.label}. {pick(o)}{a?.correct_option === o.label ? ' ✓' : ''}</div>)}</div>
         {(a?.short_explanation || a?.explanation) && <div className="small" style={{ marginTop: '.5rem' }}><b>Why:</b> {a.short_explanation || a.explanation}</div>}
         <Decision q={q} />
-        {refs.length > 0 ? <div className="small" style={{ marginTop: '.3rem' }}><b>Sources:</b> {refs.map(r => <div key={r.id}><a href={r.source_url} target="_blank" rel="noopener noreferrer">{r.source_title || r.source_domain}</a>{r.is_official && ' (official)'}{r.supporting_text && <div className="muted" style={{ fontStyle: 'italic' }}>“{r.supporting_text}”</div>}</div>)}</div>
-          : a?.correct_option && <div className="small muted" style={{ marginTop: '.3rem' }}>No source link — this is the AI's own reasoning, please double-check.</div>}
+        {refs.length > 0 ? <div className="small" style={{ marginTop: '.3rem' }}><b>Sources:</b> {refs.map(r => <div key={r.id} style={{ marginTop: '.2rem' }}>
+            {r.document_title
+              ? <><b>{r.document_title}</b>{r.chapter && <> · {r.chapter}</>}{r.page_number ? <> · page {r.page_number}</> : null} <Badge kind={r.is_official ? 'ok' : 'gray'}>{PRIO[r.priority ?? 0] ?? 'Reference library'}</Badge>
+                {r.source_url && <> · <a href={r.source_url} target="_blank" rel="noopener noreferrer">open source</a></>}</>
+              : <><a href={r.source_url} target="_blank" rel="noopener noreferrer">{r.source_title || r.source_domain}</a>{r.is_official && ' (official)'}</>}
+            {r.supporting_text && <div className="muted" style={{ fontStyle: 'italic' }}>“{r.supporting_text}”</div>}</div>)}</div>
+          : a?.correct_option && <div className="small muted" style={{ marginTop: '.3rem' }}>No source found — UNVERIFIED. This is the AI's own reasoning, please double-check.</div>}
       </div>})}</div><Pager page={page} count={d.count} size={20} onPage={setPage} /></>}</Async>
     {edit && <Correct q={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); qs.reload(); ak.reload() }} />}
   </div>

@@ -61,7 +61,7 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
   return <div className="card stack-sm">
     <div className="row spread"><b><Sparkles size={16} style={{ verticalAlign: '-3px' }} /> Answer key</b>
       <span className="small muted">{s.with_answer} of {s.total} questions have an answer</span></div>
-    {!st.ai.configured && <Alert kind="warn">AI answer generation is not set up on this server yet (the owner must add <code>AI_API_KEY</code> in Render). You can still type answers by hand and create tests.</Alert>}
+    {!st.ai.configured && !st.ai.library_ready && <Alert kind="warn">AI answer generation is not set up on this server yet (the owner must add <code>AI_API_KEY</code> in Render). You can still type answers by hand and create tests.</Alert>}
     {active && job && <><Bar value={job.progress_percent} /><div className="row spread"><div className="small muted">AI is researching and answering: {job.processed} of {job.total} questions done. This page updates by itself.</div>
       <Btn className="sm" variant="danger" onClick={async () => { try { await api(`/ai/jobs/${job.id}/cancel/`, { method: 'POST' }); toast('Generation cancelled. Finished answers were kept.', 'ok'); await reload() } catch (e) { toast(errMsg(e), 'err') } }}>Cancel</Btn></div></>}
     {!active && job?.status === 'cancelled' && <Alert kind="warn">Generation was cancelled. Press “Retry missing / failed” to resume where it stopped.</Alert>}
@@ -72,7 +72,7 @@ export function GenerateBar({ paperId, st, active, reload, showLink }: { paperId
     {!active && st.ai.configured && <ModePicker st={st} />}
     {!active && job?.decision_stats && job.mode === 'multi' && <div className="small muted">Last Multi-AI run: {job.decision_stats.agreed ?? 0} questions where the AIs agreed · {job.decision_stats.disagreed ?? 0} where they disagreed ({job.decision_stats.settled_by_sources ?? 0} settled by sources, {job.decision_stats.unsettled ?? 0} left for you to check){Object.entries(job.decision_stats.providers ?? {}).filter(([, v]) => v.error).map(([n, v]) => <div key={n} style={{ color: 'var(--warn)' }}>{n}: {v.error}</div>)}</div>}
     <div className="row" style={{ flexWrap: 'wrap' }}>
-      <Btn variant="primary" busy={busy || active} disabled={!st.ai.configured || active} onClick={() => go(s.with_answer > 0 ? { only_missing: true } : {})}><Sparkles size={16} />Generate Answer Key with AI</Btn>
+      <Btn variant="primary" busy={busy || active} disabled={(!st.ai.configured && !st.ai.library_ready) || active} onClick={() => go(s.with_answer > 0 ? { only_missing: true } : {})}><Sparkles size={16} />Generate Answer Key with AI</Btn>
       {isAdmin && <Btn busy={busy} onClick={check}>Test AI connection</Btn>}
       {showLink && <Link className="btn" to={`/app/papers/${paperId}/answers`}><ListChecks size={16} />View &amp; edit answer key</Link>}
     </div>

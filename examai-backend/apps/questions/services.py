@@ -56,13 +56,16 @@ def classify_source(domain: str) -> str:
     return T.OTHER
 
 
-def add_reference(question, *, title, url="", source_type=None, added_by=None, domain=None, supporting_text=""):
+def add_reference(question, *, title, url="", source_type=None, added_by=None, domain=None, supporting_text="", meta=None):
+    meta = meta or {}                                   # reference-library details: document_title/chapter/page_number/priority/is_official
     domain = (domain or domain_of(url)).lower()
-    official = is_official_domain(domain) and (not url or url.startswith("https://") or domain != domain_of(url))
+    official = meta["is_official"] if "is_official" in meta else (is_official_domain(domain) and (not url or url.startswith("https://") or domain != domain_of(url)))
     return AnswerReference.objects.create(
         question=question, source_title=(title or url or domain or "Source")[:300], source_url=url or "", supporting_text=supporting_text[:600],
         source_domain=domain[:200], source_type=source_type or classify_source(domain),
-        is_official=official, verification_date=timezone.now() if added_by else None, added_by=added_by)
+        is_official=official, verification_date=timezone.now() if added_by else None, added_by=added_by,
+        document_title=(meta.get("document_title") or "")[:300], chapter=(meta.get("chapter") or "")[:200],
+        page_number=meta.get("page_number"), priority=meta.get("priority"))
 
 
 # ------------------------------------------------------------------ the single answer-writing path
