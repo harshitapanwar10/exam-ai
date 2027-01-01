@@ -235,3 +235,39 @@ def test_link_source_is_downloaded_and_indexed(admin_user, monkeypatch):
     src = ReferenceSource.objects.create(title="Govt page", kind="official_govt", url="https://rajasthan.gov.in/about", added_by=admin_user)
     src = indexing.index_source(src.pk)
     assert src.status == "ready" and "Pink City" in src.chunks.get().text and src.priority == 2 and src.is_official
+
+
+# ---------------------------------------------------------------- the two starter books / Scribd / completeness
+def test_scribd_links_are_never_downloaded_and_wait_for_an_uploaded_pdf(admin_user, monkeypatch):
+    called = []
+    monkeypatch.setattr(fetch.requests, "get", lambda *a, **k: called.append(a))             # would be the network
+    src = ReferenceSource.objects.create(title="S", kind="admin_book", url="https://www.scribd.com/document/1/x", added_by=admin_user)
+    src = indexing.index_source(src.pk)
+    assert called == [] and src.status == "awaiting_file" and "Upload PDF" in src.error and src.chunk_count == 0
+
+
+def test_starter_books_are_seeded_once_and_are_not_used_until_a_pdf_is_indexed(admin_user, student, auth):
+    from django.core.management import call_command
+    call_command("seed_reference_books"); call_command("seed_reference_books")
+    books = ReferenceSource.objects.order_by("title")
+    assert [b.title for b in books] == ["Nath Rajasthan History New", "Rajasthan Geography – Nath Publication"]
+    assert {b.subject for b in books} == {"Rajasthan Geography", "Rajasthan History"} and all(b.status == "awaiting_file" for b in books)
+    q = make_paper(student, [MCQS[0][:2]]).questions.get()
+    assert library_docs(q) == []                                                              # saving a link is NOT indexing
+    hist = books.get(title="Nath Rajasthan History New")
+    r = auth(admin_user).post(f"/api/v1/admin/references/{hist.pk}/file/", {"file": SimpleUploadedFile("h.pdf", make_pdf(BOOK_PAGES), "application/pdf")}, format="multipart")
+    assert r.status_code == 200 and r.json()["status"] == "ready" and r.json()["pages_done"] == 4 and r.json()["page_count"] == 4
+    assert ReferenceSource.objects.get(pk=hist.pk).is_active and library_docs(q)              # only now is it searched
+
+
+def test_book_with_mostly_unreadable_pages_is_not_marked_ready(admin_user, student, settings):
+    settings.REFERENCE_OCR_MAX_PAGES = 0                                                      # scans are skipped (as on a tiny free server)
+    doc = pymupdf.open(); doc.new_page().insert_textbox(pymupdf.Rect(50, 50, 550, 780), BOOK_PAGES[1] * 2, fontsize=11)
+    for _ in range(9):
+        doc.new_page()
+    data = doc.tobytes()
+    src = ReferenceSource.objects.create(title="Mostly blank", kind="admin_book", storage_path="references/test/blank.pdf", added_by=admin_user)
+    get_storage().upload(src.storage_path, data, "application/pdf")
+    src = indexing.index_source(src.pk)
+    assert src.status == "partial" and src.pages_done == 1 and src.page_count == 10 and "NOT used" in src.error
+    assert library_docs(make_paper(student, [MCQS[0][:2]]).questions.get()) == []

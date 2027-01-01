@@ -88,7 +88,7 @@ def test_time_sensitivity_detection(paper):
     n = iter(range(100, 200))
     ts = lambda t: datecheck.time_sensitive(mq(paper, t, ["a", "b"], next(n)))
     assert ts("Who was recently appointed as the Governor of Rajasthan?") and ts("हाल ही में किसे नियुक्त किया गया?")
-    assert ts("Which city hosted the Olympics in 2024?") and not ts("Who founded the Indian National Congress?")
+    assert ts(f"Which city hosted the Olympics in {__import__('datetime').date.today().year - 1}?") and not ts("Who founded the Indian National Congress?")
     assert not ts("Capital of Rajasthan?")
 
 

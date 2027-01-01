@@ -115,10 +115,52 @@ class ReferenceReindexView(APIView):
     @extend_schema(request=None, responses=ReferenceSourceSerializer, tags=["admin"])
     def post(self, request, pk):
         src = _get(pk)
+        if src.status == ReferenceSource.Status.AWAITING_FILE and not src.storage_path and not src.url:
+            raise DomainError("Upload the PDF first.", "file_required")
         if src.status == ReferenceSource.Status.INDEXING:
             raise Conflict("This document is being indexed right now.", "already_indexing")
         src.status = ReferenceSource.Status.PENDING
         src.save(update_fields=["status", "updated_at"])
+        _queue(src)
+        src.refresh_from_db()
+        return Response(ReferenceSourceSerializer(src).data)
+
+
+class ReferenceFileView(APIView):
+    """Attach (or replace) the PDF of an existing reference, then index it. Used for books that cannot be downloaded from a link."""
+    permission_classes = [IsFullAdmin]
+    parser_classes = [MultiPartParser, FormParser]
+    throttle_classes = []
+
+    @extend_schema(request=None, responses=ReferenceSourceSerializer, tags=["admin"])
+    def post(self, request, pk):
+        src = _get(pk)
+        f = request.FILES.get("file")
+        if f is None:
+            raise DomainError("Choose a PDF file.", "file_required")
+        if f.size > settings.REFERENCE_MAX_BYTES:
+            raise DomainError(f"The file is bigger than {settings.REFERENCE_MAX_BYTES // (1024 * 1024)} MB. Split the book into smaller PDFs.", "file_too_large")
+        data = f.read()
+        if not data.startswith(b"%PDF") and not f.name.lower().endswith((".txt", ".html", ".htm")):
+            raise DomainError("Upload a PDF (or a .txt / .html file).", "unsupported_file")
+        h = indexing.content_hash(data)
+        if ReferenceSource.objects.filter(content_hash=h).exclude(pk=src.pk).exists():
+            raise Conflict("This exact file is already in the library under another name.", "duplicate_reference")
+        old = src.storage_path
+        src.original_filename, src.content_hash = safe_filename(f.name), h
+        path = f"references/{src.pk}/{src.original_filename}"
+        try:
+            get_storage().upload(path, data, "application/pdf" if data.startswith(b"%PDF") else "text/plain")
+        except Exception:                                                        # noqa: BLE001
+            raise DomainError("The file could not be saved to storage. Check the storage settings.", "storage_failed")
+        src.storage_path, src.status, src.error = path, ReferenceSource.Status.PENDING, ""
+        src.save()
+        if old and old != path:
+            try:
+                get_storage().delete(old)
+            except Exception:                                                    # noqa: BLE001
+                pass
+        log_admin_action(request.user, "reference_file_uploaded", "reference", src.pk, {"title": src.title}, request)
         _queue(src)
         src.refresh_from_db()
         return Response(ReferenceSourceSerializer(src).data)

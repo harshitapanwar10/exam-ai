@@ -13,7 +13,7 @@ class ReferenceSourceSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReferenceSource
         fields = ["id", "title", "kind", "kind_label", "priority", "subject", "exam", "url", "original_filename", "has_file", "status", "error", "warnings",
-                  "page_count", "chunk_count", "question_count", "is_active", "indexed_at", "created_at"]
+                  "page_count", "pages_done", "chunk_count", "question_count", "is_active", "indexed_at", "created_at"]
         read_only_fields = fields
 
     def get_kind_label(self, o) -> str:

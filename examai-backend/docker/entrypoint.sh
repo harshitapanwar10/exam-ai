@@ -31,6 +31,7 @@ case "$1" in
     python manage.py migrate --noinput
     python manage.py enable_rls
     python manage.py seed_reference_data
+    python manage.py seed_reference_books || echo "seed_reference_books skipped"
     python manage.py bootstrap_admin
     exec gunicorn config.wsgi:application --workers "${WEB_CONCURRENCY:-2}" --timeout 90 --bind "0.0.0.0:${PORT:-8000}" --forwarded-allow-ips="*" --access-logfile -
     ;;

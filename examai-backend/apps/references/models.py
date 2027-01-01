@@ -18,9 +18,11 @@ class ReferenceSource(TimeStampedModel):
         TRUSTED_WEB = "trusted_web", "Trusted educational source (priority 5)"
 
     class Status(models.TextChoices):
+        AWAITING_FILE = "awaiting_file", "Waiting for the PDF"
         PENDING = "pending", "Waiting to be indexed"
         INDEXING = "indexing", "Indexing…"
         READY = "ready", "Ready"
+        PARTIAL = "partial", "Incomplete (not used)"
         FAILED = "failed", "Failed"
 
     PRIORITY = {"official_answer_key": 1, "official_govt": 2, "ncert": 3, "admin_book": 4, "previous_year_paper": 4, "trusted_web": 5}
@@ -33,10 +35,11 @@ class ReferenceSource(TimeStampedModel):
     storage_path = models.CharField(max_length=500, blank=True)       # uploaded PDF in private storage
     original_filename = models.CharField(max_length=255, blank=True)
     content_hash = models.CharField(max_length=64, blank=True, db_index=True)   # same file twice -> refused
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
     error = models.TextField(blank=True)
     warnings = models.JSONField(default=list, blank=True)
-    page_count = models.PositiveIntegerField(default=0)
+    page_count = models.PositiveIntegerField(default=0)              # pages in the document
+    pages_done = models.PositiveIntegerField(default=0)              # pages read so far / successfully read (progress + completeness check)
     chunk_count = models.PositiveIntegerField(default=0)
     question_count = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)

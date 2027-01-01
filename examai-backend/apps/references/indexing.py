@@ -32,6 +32,7 @@ def pdf_pages(data: bytes, warnings: list):
     import pymupdf
     from PIL import Image
     doc = pymupdf.open(stream=data, filetype="pdf")
+    pdf_pages.total = doc.page_count
     ocr_used, langs = 0, None
     try:
         for i in range(doc.page_count):
@@ -93,12 +94,17 @@ def _replace_content(src, chunks, questions):
 def index_source(source_id) -> ReferenceSource:
     """Never raises: any problem is written to the source (status 'failed' + a plain-English reason)."""
     src = ReferenceSource.objects.get(pk=source_id)
-    src.status, src.error, src.warnings = ReferenceSource.Status.INDEXING, "", []
-    src.save(update_fields=["status", "error", "warnings", "updated_at"])
+    src.status, src.error, src.warnings, src.pages_done = ReferenceSource.Status.INDEXING, "", [], 0
+    src.save(update_fields=["status", "error", "warnings", "pages_done", "updated_at"])
     warnings: list = []
     try:
         data, ctype = load_source_bytes(src)
-        pages = list(pages_of(data, ctype, warnings))
+        pages, pdf_pages.total = [], 1
+        for n, (pno, text) in enumerate(pages_of(data, ctype, warnings), 1):
+            pages.append((pno, text))
+            if n % 10 == 0:                                        # progress shown in the admin panel
+                ReferenceSource.objects.filter(pk=src.pk).update(pages_done=n, page_count=pdf_pages.total)
+        total = pdf_pages.total
         chunks, chapter, order = [], "", 0
         for pno, text in pages:
             got, chapter = chunk_page(text, chapter)
@@ -114,10 +120,18 @@ def index_source(source_id) -> ReferenceSource:
                 warnings.append("No questions with options were found in this document, so it can only be used as text. "
                                 "For answer matching, upload a paper that prints the questions with their options and answers.")
         _replace_content(src, chunks, questions)
-        src.page_count, src.chunk_count, src.question_count = len(pages), len(chunks), len(questions)
-        src.status, src.indexed_at = ReferenceSource.Status.READY, timezone.now()
+        readable = len([1 for _, t in pages if (t or "").strip()])
+        src.page_count, src.pages_done, src.chunk_count, src.question_count = total, readable, len(chunks), len(questions)
+        src.indexed_at = timezone.now()
+        if readable >= 0.9 * total:                                 # ACTIVE only when (almost) the whole document was really read
+            src.status = ReferenceSource.Status.READY
+        else:
+            src.status = ReferenceSource.Status.PARTIAL
+            src.error = (f"Only {readable} of {total} pages could be read, so this book is NOT used for answers yet. "
+                         "Upload a text PDF, or split a scanned book into smaller PDFs.")
     except FetchError as e:
-        src.status, src.error = ReferenceSource.Status.FAILED, str(e)
+        blocked = "cannot and will not" in str(e)
+        src.status, src.error = (ReferenceSource.Status.AWAITING_FILE if blocked else ReferenceSource.Status.FAILED), str(e)
     except Exception as e:                                      # noqa: BLE001 - reported to the administrator, never crashes the server
         log.exception("indexing reference %s failed", source_id)
         src.status, src.error = ReferenceSource.Status.FAILED, (str(e) if isinstance(e, ValueError) else f"Could not read this document ({e.__class__.__name__}).")[:500]

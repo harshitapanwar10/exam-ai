@@ -24,6 +24,9 @@ def _check_host(host: str):
             raise FetchError("That address points to a private network, so it was not opened.")
 
 
+LOGIN_WALLED = ("scribd.com", "slideshare.net", "everand.com")     # need an account/subscription: never scraped or bypassed
+
+
 def fetch_public(url: str, max_bytes: int | None = None):
     """-> (bytes, content_type). Redirects are followed manually so every hop is checked."""
     max_bytes = max_bytes or settings.REFERENCE_MAX_BYTES
@@ -31,6 +34,9 @@ def fetch_public(url: str, max_bytes: int | None = None):
         p = urlparse(url)
         if p.scheme not in ("http", "https") or not p.hostname:
             raise FetchError("Only http:// or https:// links can be used.")
+        if any(p.hostname.lower() == d or p.hostname.lower().endswith("." + d) for d in LOGIN_WALLED):
+            raise FetchError("This site (Scribd and similar) only shows its books to signed-in or subscribed readers, so EXAMAI cannot and will not "
+                             "download it automatically. Download the PDF yourself if you are allowed to, then press 'Upload PDF' on this book.")
         _check_host(p.hostname)
         try:
             r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=30, stream=True, allow_redirects=False)

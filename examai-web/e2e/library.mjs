@@ -12,10 +12,17 @@ for (const [name, o] of [['desktop', { viewport: { width: 1280, height: 800 } }]
   const title = `E2E Book ${name} ${Date.now()}`
   await step('add a PDF book, it becomes Ready with pages and passages', async () => {
     await page.goto(BASE + '/admin/library'); await page.getByLabel('Name (shown to students)').fill(title)
-    await page.locator('input[type=file]').setInputFiles(process.env.PDF)
+    await page.locator('input[type=file]:not([hidden])').setInputFiles(process.env.PDF)
     await page.getByRole('button', { name: 'Add and index' }).click()
     await page.getByText('Added. Indexing started.').waitFor(); await page.getByText(title).first().waitFor()
-    await page.getByText(/4 pages · \d+ searchable passages/).first().waitFor() })
+    await page.getByText(/4 of 4 pages read · \d+ searchable passages/).first().waitFor() })
+  if (name === 'desktop') await step('starter books wait for a PDF (not marked active) and a PDF upload indexes one', async () => {
+    await page.getByText('Rajasthan Geography – Nath Publication').first().waitFor()
+    const card = page.locator('.card', { hasText: 'Rajasthan Geography – Nath Publication' }).first()
+    await card.getByText('Waiting for PDF').waitFor(); await card.getByText(/only shows this book to signed-in/).waitFor()
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), card.getByRole('button', { name: 'Upload PDF' }).click()])
+    await fc.setFiles(process.env.PDF2 || process.env.PDF)
+    await card.getByText('Active · fully indexed').waitFor({ timeout: 20000 }) })
   await step('library search shows book, chapter and page', async () => {
     await page.getByLabel('Test question').fill('highest peak of Rajasthan'); await page.getByRole('button', { name: 'Search' }).click()
     await page.getByText(/page 2/).first().waitFor(); await page.getByText(/Chapter 1/).first().waitFor() })

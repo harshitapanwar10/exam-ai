@@ -305,3 +305,10 @@ Admin Panel → **Reference library** (`/admin/library`). Add a PDF (up to 50 MB
 - **New database tables (additive migrations):** `references_referencesource`, `references_referencechunk`, `references_referencequestion`, plus four new columns on `questions_answerreference`. No existing data is changed.
 - **Free resources:** files go to your existing Supabase bucket (`references/…`; 1 GB free storage), text goes to your existing Supabase Postgres (500 MB free; a 300-page text book is about 1–2 MB). No new service, no paid API.
 - Redeploy both `exam-ai-ocr` and `exam-ai-1`. If a Render free instance restarts while a big file is being indexed, press **Re-index**.
+
+## O. The two starter books (Nath Geography + Nath History) and staying online
+
+- After the backend redeploy, the library contains two entries, **"Rajasthan Geography – Nath Publication"** and **"Nath Rajasthan History New"**, with status **Waiting for PDF**. Their Scribd pages show only a title, a page count (159 and 254) and sign-in/subscribe buttons; no book text is public, so EXAMAI does not and must not download them.
+- To activate one: Admin Panel → Reference library → **Upload PDF** on that book → choose the PDF you are allowed to use. The status changes to *Reading pages… n of N*, then **Active · fully indexed** only if at least 90% of the pages were really read. Otherwise it shows **Incomplete · not used** with the reason.
+- A book is never used for answers before it is fully indexed; saving a link alone does nothing.
+- **Free hosting limits (honest):** a Render Free web service sleeps after ~15 minutes without visits (about 1 minute to wake) and has 750 free instance hours per month; files and the database are safe in Supabase, but the Supabase free project pauses after 1 week without activity. A free uptime pinger (for example UptimeRobot) opening `https://exam-ai-ocr.onrender.com/api/v1/health/` every 5 minutes would keep ONE free backend awake (about 744 h/month, just under 750); you must create that account yourself and check Render's current terms. 24/7 cannot be promised on free hosting.
